@@ -66,6 +66,8 @@ func ev(purpose string, granted bool, at time.Time) consent.NewEvent {
 // StoreSuite is the contract every consent Store passes: an app runs it
 // against its own migrated database, so drift between its tables and the
 // SQL here fails its build.
+//
+//revive:disable-next-line:function-length one t.Run per store contract rule; the subtests are independent, so splitting them would only scatter the contract
 func StoreSuite(t *testing.T, store consent.Store, newUser NewUser) {
 	ctx := context.Background()
 	t0 := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)

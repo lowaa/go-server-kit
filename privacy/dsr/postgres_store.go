@@ -188,7 +188,7 @@ func (s *PostgresStore) Update(ctx context.Context, id uuid.UUID, change func(*R
 	return r, nil
 }
 
-// The two thresholds are claimed in one transaction. A claimed row stays
+// ClaimAlerts claims both thresholds in one transaction. A claimed row stays
 // locked until it commits, so an extension that moves a request's due date
 // waits for it and cannot make one request yield two alerts. SKIP LOCKED
 // leaves a request another claim or a status change holds to the next check,

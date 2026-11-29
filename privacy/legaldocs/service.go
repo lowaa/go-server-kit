@@ -1,3 +1,6 @@
+// Package legaldocs holds versioned legal documents: the file loader and its
+// front matter, the published-version snapshot in Postgres, the lock that
+// keeps published versions from changing, and the huma routes that serve them.
 package legaldocs
 
 import (

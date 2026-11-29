@@ -38,6 +38,8 @@ func newRequest(email string, due time.Time) (*dsr.Request, *dsr.Event) {
 // StoreSuite is the contract every dsr Store passes: an app runs it against
 // its own migrated database, so drift between its tables and the SQL here
 // fails its build.
+//
+//revive:disable-next-line:function-length one t.Run per store contract rule; the subtests are independent, so splitting them would only scatter the contract
 func StoreSuite(t *testing.T, store dsr.Store) {
 	ctx := context.Background()
 	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)

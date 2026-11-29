@@ -54,21 +54,21 @@ func tracesPayload(spans ...map[string]any) string {
 }
 
 // exportTraces applies the policy to payload and returns what it would
-// forward (nil when nothing passes) and the error.
-func exportTraces(t *testing.T, payload string) (error, map[string]any) {
+// forward (nil when nothing passes), and the error.
+func exportTraces(t *testing.T, payload string) (map[string]any, error) {
 	t.Helper()
 	p, err := telemetry.NewSpanPolicy("example-frontend")
 	require.NoError(t, err)
 	res, err := p.Apply([]byte(payload), func(route string) bool { return route == knownRoute })
 	if err != nil {
-		return err, nil
+		return nil, err
 	}
 	if res.Body == nil {
 		return nil, nil
 	}
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(res.Body, &got))
-	return nil, got
+	return got, nil
 }
 
 func forwardedSpans(t *testing.T, doc map[string]any) []map[string]any {
@@ -98,7 +98,7 @@ func attrMap(span map[string]any) map[string]any {
 }
 
 func TestSpans_ForwardsAFailedRequestSpan(t *testing.T) {
-	err, doc := exportTraces(t, tracesPayload(goodSpan()))
+	doc, err := exportTraces(t, tracesPayload(goodSpan()))
 
 	require.NoError(t, err)
 	spans := forwardedSpans(t, doc)
@@ -119,7 +119,7 @@ func TestSpans_ForwardsAFailedRequestSpan(t *testing.T) {
 }
 
 func TestSpans_ForcesServiceNameAndDropsResourceAttributes(t *testing.T) {
-	_, doc := exportTraces(t, tracesPayload(goodSpan()))
+	doc, _ := exportTraces(t, tracesPayload(goodSpan()))
 
 	resource := doc["resourceSpans"].([]any)[0].(map[string]any)["resource"].(map[string]any)
 	assert.Equal(t, []any{spanStrAttr("service.name", "example-frontend")}, resource["attributes"])
@@ -142,7 +142,7 @@ func TestSpans_RebuildsSpanFromAllowlistedFieldsOnly(t *testing.T) {
 		spanStrAttr("note", "Jane Doe"),
 	)
 
-	_, doc := exportTraces(t, tracesPayload(span))
+	doc, _ := exportTraces(t, tracesPayload(span))
 
 	spans := forwardedSpans(t, doc)
 	require.Len(t, spans, 1)
@@ -224,7 +224,7 @@ func TestSpans_DropsSpansThatAreNotFailedRequestSpans(t *testing.T) {
 	}
 	for name, span := range cases {
 		t.Run(name, func(t *testing.T) {
-			err, doc := exportTraces(t, tracesPayload(span))
+			doc, err := exportTraces(t, tracesPayload(span))
 			assert.NoError(t, err)
 			assert.Nil(t, doc, "a span that is not a well-formed failed-request span must not reach the collector")
 		})
@@ -239,7 +239,7 @@ func TestSpans_FreeTextErrorCodeIsDropped(t *testing.T) {
 		}
 	}
 
-	_, doc := exportTraces(t, tracesPayload(span))
+	doc, _ := exportTraces(t, tracesPayload(span))
 
 	spans := forwardedSpans(t, doc)
 	assert.NotContains(t, attrMap(spans[0]), "error.code")
@@ -252,7 +252,7 @@ func TestSpans_CapsSpansPerExport(t *testing.T) {
 		spans = append(spans, goodSpan())
 	}
 
-	_, doc := exportTraces(t, tracesPayload(spans...))
+	doc, _ := exportTraces(t, tracesPayload(spans...))
 
 	assert.Len(t, forwardedSpans(t, doc), 20)
 }
@@ -264,7 +264,7 @@ func TestSpans_MalformedPayloadRejected(t *testing.T) {
 		"trailing":   tracesPayload(goodSpan()) + `{}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			err, doc := exportTraces(t, payload)
+			doc, err := exportTraces(t, payload)
 			assert.ErrorIs(t, err, telemetry.ErrMalformedSpans)
 			assert.Nil(t, doc)
 		})
@@ -282,7 +282,7 @@ func TestSpans_NetworkFailureSpanWithoutStatusCodeIsForwarded(t *testing.T) {
 	span := goodSpan()
 	span["attributes"] = span["attributes"].([]any)[:2]
 
-	err, doc := exportTraces(t, tracesPayload(span))
+	doc, err := exportTraces(t, tracesPayload(span))
 
 	require.NoError(t, err)
 	assert.Len(t, forwardedSpans(t, doc), 1)

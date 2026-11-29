@@ -210,7 +210,7 @@ func (h *Handler) rateLimit(api huma.API) func(huma.Context, func(huma.Context))
 	}
 }
 
-// ExportInput's RawBody carries no contentType tag on purpose: tagging it
+// ExportInput is the request of an export route. Its RawBody carries no contentType tag on purpose: tagging it
 // application/json makes huma validate the parsed body against a binary
 // string schema and 422 every request. The body is parsed by hand in the
 // policies instead.

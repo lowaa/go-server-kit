@@ -265,3 +265,38 @@ func TestApply_Malformed(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, res.DroppedMalformed)
 }
+
+func TestApply_BoundsResourceAndScopeFanOut(t *testing.T) {
+	p := newPolicy(t, nil)
+	rec := record(17, str("privacy.tier", "operational"))
+	scope := func(n int) []any {
+		var out []any
+		for i := 0; i < n; i++ {
+			out = append(out, attr{"logRecords": []attr{rec}})
+		}
+		return out
+	}
+	var resources []any
+	for i := 0; i < 10; i++ {
+		resources = append(resources, attr{"scopeLogs": scope(10)})
+	}
+	body, err := json.Marshal(attr{"resourceLogs": resources})
+	require.NoError(t, err)
+
+	res, err := p.Apply(context.Background(), body, nil)
+	require.NoError(t, err)
+
+	// 8 resources of 8 scopes each hold one record apiece, but the records
+	// cap (100) is not reached, so every in-limit record is forwarded.
+	assert.Equal(t, 64, res.Forwarded)
+	// 2 resources over the limit, and 2 scopes over it in each of the 8 kept.
+	assert.Equal(t, 2+8*2, res.DroppedOverLimit)
+}
+
+func TestNew_AnEventTierTakesNoAttributeAllowlist(t *testing.T) {
+	_, err := telemetry.New(&telemetry.Config{ServiceName: "s", Consented: map[string]*telemetry.ConsentedTier{
+		"analytics": {Attributes: []string{"screen"}, Events: analyticsCatalog, Granted: func(context.Context) bool { return true }},
+	}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "either an event tier or an attribute tier")
+}

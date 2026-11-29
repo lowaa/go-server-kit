@@ -118,9 +118,26 @@ func (s *PostgresStore) Apply(ctx context.Context, userID uuid.UUID, plan func(m
 		return nil, err
 	}
 
+	applied, err := applyPlan(ctx, tx, userID, p)
+	if err != nil {
+		return nil, err
+	}
+	// Not the caller's context: a commit the database has already accepted
+	// must not be reported as failed because the request was cancelled
+	// meanwhile, or a retry would append the decision twice.
+	if err := tx.Commit(context.WithoutCancel(ctx)); err != nil {
+		return nil, storeErr("commit", err)
+	}
+	committed = true
+	return applied, nil
+}
+
+// applyPlan claims the plan's merge token and appends its events, in the
+// caller's transaction.
+func applyPlan(ctx context.Context, q engine.Querier, userID uuid.UUID, p *Plan) (*Applied, error) {
 	applied := &Applied{}
 	if p.MergeToken != "" {
-		tag, err := tx.ExecContext(ctx,
+		tag, err := q.ExecContext(ctx,
 			`INSERT INTO global_consent_merge_tokens (token_hash) VALUES ($1) ON CONFLICT DO NOTHING`, hashToken(p.MergeToken))
 		if err != nil {
 			return nil, storeErr("claim merge token", err)
@@ -139,7 +156,7 @@ func (s *PostgresStore) Apply(ctx context.Context, userID uuid.UUID, plan func(m
 		if ne.SessionID != "" {
 			session = ne.SessionID
 		}
-		e, err := scanEvent(tx.QueryRowContext(ctx, `INSERT INTO global_consent_events
+		e, err := scanEvent(q.QueryRowContext(ctx, `INSERT INTO global_consent_events
 			(user_id, purpose, granted, document_kind, document_version, source, decided_at,
 			 merged_from_anonymous, merge_token, session_id)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING `+eventColumns,
@@ -150,13 +167,6 @@ func (s *PostgresStore) Apply(ctx context.Context, userID uuid.UUID, plan func(m
 		}
 		applied.Events = append(applied.Events, e)
 	}
-	// Not the caller's context: a commit the database has already accepted
-	// must not be reported as failed because the request was cancelled
-	// meanwhile, or a retry would append the decision twice.
-	if err := tx.Commit(context.WithoutCancel(ctx)); err != nil {
-		return nil, storeErr("commit", err)
-	}
-	committed = true
 	return applied, nil
 }
 

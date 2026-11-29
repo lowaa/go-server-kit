@@ -27,7 +27,21 @@ func (inv *Inventory) Validate() error {
 		v.addf("app %q is not a lowercase id", inv.App)
 	}
 
-	purposes := v.ids("purposes", len(inv.Purposes), func(i int) string { return inv.Purposes[i].ID })
+	purposes := inv.validatePurposes(v)
+	retention := inv.validateRetentionClasses(v)
+	categories := v.ids("data_categories", len(inv.DataCategories), func(i int) string { return inv.DataCategories[i].ID })
+	processors := v.ids("processors", len(inv.Processors), func(i int) string { return inv.Processors[i].ID })
+	inv.validateDataCategories(v, purposes, processors, retention)
+	inv.validateTables(v, categories)
+	inv.validateTableStores(v)
+	inv.validateProcessors(v, categories, processors)
+	inv.validateInternalServices(v)
+	inv.validateStorage(v, purposes)
+	return v.err()
+}
+
+func (inv *Inventory) validatePurposes(v *validation) map[string]bool {
+	ids := v.ids("purposes", len(inv.Purposes), func(i int) string { return inv.Purposes[i].ID })
 	for _, p := range inv.Purposes {
 		at := "purpose " + p.ID
 		switch p.Kind {
@@ -38,8 +52,11 @@ func (inv *Inventory) Validate() error {
 		v.nonEmpty(at, "description", p.Description)
 		v.nonEmpty(at, "legal_basis", p.LegalBasis)
 	}
+	return ids
+}
 
-	retention := v.ids("retention_classes", len(inv.RetentionClasses), func(i int) string { return inv.RetentionClasses[i].ID })
+func (inv *Inventory) validateRetentionClasses(v *validation) map[string]bool {
+	ids := v.ids("retention_classes", len(inv.RetentionClasses), func(i int) string { return inv.RetentionClasses[i].ID })
 	for _, r := range inv.RetentionClasses {
 		at := "retention class " + r.ID
 		v.nonEmpty(at, "description", r.Description)
@@ -57,9 +74,10 @@ func (inv *Inventory) Validate() error {
 			v.addf("%s: has a period of %s but no mechanism enforcing it", at, r.Period)
 		}
 	}
+	return ids
+}
 
-	categories := v.ids("data_categories", len(inv.DataCategories), func(i int) string { return inv.DataCategories[i].ID })
-	processors := v.ids("processors", len(inv.Processors), func(i int) string { return inv.Processors[i].ID })
+func (inv *Inventory) validateDataCategories(v *validation, purposes, processors, retention map[string]bool) {
 	for _, c := range inv.DataCategories {
 		at := "data category " + c.ID
 		v.nonEmpty(at, "description", c.Description)
@@ -87,7 +105,9 @@ func (inv *Inventory) Validate() error {
 		}
 		v.refs(at, "retention", []string{c.Retention}, retention)
 	}
+}
 
+func (inv *Inventory) validateTables(v *validation, categories map[string]bool) {
 	v.ids("tables", len(inv.Tables), func(i int) string { return inv.Tables[i].Name })
 	for _, t := range inv.Tables {
 		at := "table " + t.Name
@@ -102,9 +122,9 @@ func (inv *Inventory) Validate() error {
 		}
 		v.refs(at, "categories", t.Categories, categories)
 	}
+}
 
-	inv.validateTableStores(v)
-
+func (inv *Inventory) validateProcessors(v *validation, categories, processors map[string]bool) {
 	for _, p := range inv.Processors {
 		at := "processor " + p.ID
 		v.nonEmpty(at, "name", p.Name)
@@ -125,14 +145,18 @@ func (inv *Inventory) Validate() error {
 		}
 		v.configKeys(at, p.ConfigKeys)
 	}
+}
 
+func (inv *Inventory) validateInternalServices(v *validation) {
 	v.ids("internal_services", len(inv.InternalServices), func(i int) string { return inv.InternalServices[i].ID })
 	for _, s := range inv.InternalServices {
 		v.nonEmpty("internal service "+s.ID, "name", s.Name)
 		v.configKeys("internal service "+s.ID, s.ConfigKeys)
 	}
 	v.uniqueConfigKeys(inv)
+}
 
+func (inv *Inventory) validateStorage(v *validation, purposes map[string]bool) {
 	seenKeys := map[string]bool{}
 	for _, s := range inv.Storage {
 		at := fmt.Sprintf("storage %s %q", s.Type, s.Key)
@@ -155,7 +179,6 @@ func (inv *Inventory) Validate() error {
 			v.addf("%s: purpose %q is not a cookie_category", at, s.Purpose)
 		}
 	}
-	return v.err()
 }
 
 func (inv *Inventory) purpose(id string) *Purpose {
@@ -255,23 +278,7 @@ func (inv *Inventory) validateTableStores(v *validation) {
 	}
 	stored := map[string]map[string]bool{} // category -> tables its stores name
 	for _, c := range inv.DataCategories {
-		stored[c.ID] = map[string]bool{}
-		for _, s := range c.Stores {
-			if s.Kind != StoreTable {
-				continue
-			}
-			for _, name := range strings.Split(s.Name, ",") {
-				name = strings.TrimSpace(name)
-				t, ok := tables[name]
-				switch {
-				case !ok:
-					v.addf("data category %s: table store names %q, which is not under tables", c.ID, name)
-				case !slices.Contains(t.Categories, c.ID):
-					v.addf("data category %s: table store names %q, which doesn't list this category", c.ID, name)
-				}
-				stored[c.ID][name] = true
-			}
-		}
+		stored[c.ID] = checkStoredTables(v, &c, tables)
 	}
 	for _, t := range inv.Tables {
 		for _, c := range t.Categories {
@@ -280,4 +287,27 @@ func (inv *Inventory) validateTableStores(v *validation) {
 			}
 		}
 	}
+}
+
+// checkStoredTables checks that each table a category's stores name is listed
+// under tables and lists the category back, and returns the names it saw.
+func checkStoredTables(v *validation, c *DataCategory, tables map[string]*Table) map[string]bool {
+	named := map[string]bool{}
+	for _, s := range c.Stores {
+		if s.Kind != StoreTable {
+			continue
+		}
+		for _, name := range strings.Split(s.Name, ",") {
+			name = strings.TrimSpace(name)
+			t, ok := tables[name]
+			switch {
+			case !ok:
+				v.addf("data category %s: table store names %q, which is not under tables", c.ID, name)
+			case !slices.Contains(t.Categories, c.ID):
+				v.addf("data category %s: table store names %q, which doesn't list this category", c.ID, name)
+			}
+			named[name] = true
+		}
+	}
+	return named
 }

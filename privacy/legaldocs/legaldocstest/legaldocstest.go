@@ -117,7 +117,7 @@ func StoreSuite(t *testing.T, store legaldocs.Store) {
 	})
 }
 
-// UpdateLockEnv, set to 1, makes CheckLock add the lines for versions that
+// UpdateLockEnv names the environment variable that, set to 1, makes CheckLock add the lines for versions that
 // have none. It never rewrites an existing line: a published version's lock
 // is the point.
 const UpdateLockEnv = "UPDATE_VERSIONS_LOCK"
@@ -139,7 +139,7 @@ func CheckLock(t *testing.T, lockPath string, versions []*legaldocs.Version) {
 // when update is set, the lines for unlocked versions appended to the file
 // (created if missing).
 func ReconcileLock(lockPath string, versions []*legaldocs.Version, update bool) ([]string, error) {
-	raw, err := os.ReadFile(lockPath)
+	raw, err := os.ReadFile(lockPath) // #nosec G304 -- the app's test names its own versions.lock; no request input reaches it
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
@@ -164,5 +164,7 @@ func ReconcileLock(lockPath string, versions []*legaldocs.Version, update bool) 
 	if out != "" && !strings.HasSuffix(out, "\n") {
 		out += "\n"
 	}
+	// versions.lock is source meant to be committed, so it is world-readable.
+	// #nosec G306 G703 -- a developer-run update of the app's own lock file, at a path its test chose
 	return problems, os.WriteFile(lockPath, []byte(out+strings.Join(lines, "\n")+"\n"), 0o644)
 }

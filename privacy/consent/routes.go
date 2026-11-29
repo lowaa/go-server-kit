@@ -124,7 +124,7 @@ func (h *Handler) RegisterRoutes(api huma.API, path string, ops *Operations) err
 	}, func(ctx context.Context, in *putInput) (*stateOutput, error) {
 		d := &DecideInput{Source: in.Body.Source}
 		for _, b := range in.Body.Decisions {
-			d.Decisions = append(d.Decisions, DecisionInput{b.Purpose, b.Granted, b.DocumentVersion, b.BasedOn})
+			d.Decisions = append(d.Decisions, DecisionInput(b))
 		}
 		return h.serve(ctx, false, d)
 	})

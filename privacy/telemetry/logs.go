@@ -140,31 +140,41 @@ func New(cfg *Config) (*Policy, error) {
 		}
 	}
 	for tier, ct := range cfg.Consented {
-		if tier == TierOperational || tier == "" || ct == nil || ct.Granted == nil {
-			return nil, fmt.Errorf("telemetry: invalid consented tier %q", tier)
-		}
-		for _, k := range ct.Attributes {
-			if identityKeys[k] {
-				return nil, fmt.Errorf("telemetry: tier %q may not allow identity attribute %q", tier, k)
-			}
-		}
-		if ct.Events != nil {
-			if len(ct.Attributes) > 0 {
-				return nil, fmt.Errorf("telemetry: tier %q is either an event tier or an attribute tier", tier)
-			}
-			if err := ct.Events.Validate(); err != nil {
-				return nil, fmt.Errorf("telemetry: tier %q: %w", tier, err)
-			}
-			for name := range ct.Events {
-				if other, dup := eventOwner[name]; dup {
-					return nil, fmt.Errorf("telemetry: event %q is in both tier %q and tier %q", name, other, tier)
-				}
-				eventOwner[name] = tier
-			}
+		if err := validateConsentedTier(tier, ct, eventOwner); err != nil {
+			return nil, err
 		}
 		p.consented[tier] = &consentedTier{attributes: toSet(ct.Attributes), events: ct.Events.clone(), granted: ct.Granted}
 	}
 	return p, nil
+}
+
+// validateConsentedTier checks one tier of a Config. eventOwner maps each
+// event name already claimed to its tier, so an event can't sit in two.
+func validateConsentedTier(tier string, ct *ConsentedTier, eventOwner map[string]string) error {
+	if tier == TierOperational || tier == "" || ct == nil || ct.Granted == nil {
+		return fmt.Errorf("telemetry: invalid consented tier %q", tier)
+	}
+	for _, k := range ct.Attributes {
+		if identityKeys[k] {
+			return fmt.Errorf("telemetry: tier %q may not allow identity attribute %q", tier, k)
+		}
+	}
+	if ct.Events == nil {
+		return nil
+	}
+	if len(ct.Attributes) > 0 {
+		return fmt.Errorf("telemetry: tier %q is either an event tier or an attribute tier", tier)
+	}
+	if err := ct.Events.Validate(); err != nil {
+		return fmt.Errorf("telemetry: tier %q: %w", tier, err)
+	}
+	for name := range ct.Events {
+		if other, dup := eventOwner[name]; dup {
+			return fmt.Errorf("telemetry: event %q is in both tier %q and tier %q", name, other, tier)
+		}
+		eventOwner[name] = tier
+	}
+	return nil
 }
 
 func toSet(keys []string) map[string]bool {
@@ -283,32 +293,14 @@ func (p *Policy) Apply(ctx context.Context, body []byte, caller *Caller) (*Resul
 
 	res := &Result{}
 	var kept []outRecord
-	seen := 0
-	for ri, rl := range in.ResourceLogs {
-		if ri >= maxResourceLogs {
-			res.DroppedOverLimit++
+	for _, raw := range recordsWithinLimits(&in, res) {
+		var rec inRecord
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			res.DroppedMalformed++
 			continue
 		}
-		for si, sl := range rl.ScopeLogs {
-			if si >= maxScopeLogsEach {
-				res.DroppedOverLimit++
-				continue
-			}
-			for _, raw := range sl.LogRecords {
-				seen++
-				if seen > maxRecords {
-					res.DroppedOverLimit++
-					continue
-				}
-				var rec inRecord
-				if err := json.Unmarshal(raw, &rec); err != nil {
-					res.DroppedMalformed++
-					continue
-				}
-				if out, ok := p.filterRecord(ctx, &rec, stamp, caller, res); ok {
-					kept = append(kept, *out)
-				}
-			}
+		if out, ok := p.filterRecord(ctx, &rec, stamp, caller, res); ok {
+			kept = append(kept, *out)
 		}
 	}
 	res.Forwarded = len(kept)
@@ -330,6 +322,34 @@ func (p *Policy) Apply(ctx context.Context, body []byte, caller *Caller) (*Resul
 	return res, nil
 }
 
+// recordsWithinLimits flattens the payload's records, counting in res every
+// one that falls outside the resource, scope and record limits.
+func recordsWithinLimits(in *inPayload, res *Result) []json.RawMessage {
+	var records []json.RawMessage
+	seen := 0
+	for ri, rl := range in.ResourceLogs {
+		if ri >= maxResourceLogs {
+			res.DroppedOverLimit++
+			continue
+		}
+		for si, sl := range rl.ScopeLogs {
+			if si >= maxScopeLogsEach {
+				res.DroppedOverLimit++
+				continue
+			}
+			for _, raw := range sl.LogRecords {
+				seen++
+				if seen > maxRecords {
+					res.DroppedOverLimit++
+					continue
+				}
+				records = append(records, raw)
+			}
+		}
+	}
+	return records
+}
+
 func (p *Policy) filterRecord(ctx context.Context, rec *inRecord, stamp string, caller *Caller, res *Result) (*outRecord, bool) {
 	tier, ok, ambiguous := tierOf(rec)
 	switch {
@@ -342,31 +362,9 @@ func (p *Policy) filterRecord(ctx context.Context, rec *inRecord, stamp string, 
 		return nil, false
 	}
 
-	var ct *consentedTier
-	var allowed map[string]bool
-	if tier == TierOperational {
-		if rec.SeverityNumber < SeverityError {
-			res.DroppedSeverity++
-			return nil, false
-		}
-		if hasKey(rec, EventNameAttribute) {
-			res.DroppedMislabelled++
-			return nil, false
-		}
-		allowed = p.operational
-	} else {
-		var known bool
-		ct, known = p.consented[tier]
-		if !known {
-			res.DroppedUnknownTier++
-			return nil, false
-		}
-		res.ConsentGated++
-		if caller.ConsentUnknown || !ct.granted(ctx) {
-			res.DroppedConsent++
-			return nil, false
-		}
-		allowed = ct.attributes
+	ct, allowed, ok := p.admit(ctx, tier, rec, caller, res)
+	if !ok {
+		return nil, false
 	}
 
 	// OTLP's severity numbers run 1..24 (0 is unspecified); anything else is
@@ -388,6 +386,48 @@ func (p *Policy) filterRecord(ctx context.Context, rec *inRecord, stamp string, 
 		return p.buildEvent(ct, tier, rec, out, res)
 	}
 
+	out.Attributes = p.allowedAttributes(rec, allowed, res)
+	// Set by the filter, last, so nothing above can have written them.
+	if tier == TierOperational && caller.UserID != "" {
+		out.Attributes = append(out.Attributes, outKV{Key: UserIDAttribute, Value: outValue{"stringValue": caller.UserID}})
+	}
+	out.Attributes = append(out.Attributes, outKV{Key: TierAttribute, Value: outValue{"stringValue": tier}})
+	return out, true
+}
+
+// admit decides whether a record of tier may pass at all: the operational
+// tier's conditions, or the consented tier's grant. It returns the consented
+// tier (nil for operational) and the attributes the record may keep, and
+// counts in res a record it refuses.
+func (p *Policy) admit(ctx context.Context, tier string, rec *inRecord, caller *Caller, res *Result) (ct *consentedTier, allowed map[string]bool, ok bool) {
+	if tier == TierOperational {
+		if rec.SeverityNumber < SeverityError {
+			res.DroppedSeverity++
+			return nil, nil, false
+		}
+		if hasKey(rec, EventNameAttribute) {
+			res.DroppedMislabelled++
+			return nil, nil, false
+		}
+		return nil, p.operational, true
+	}
+	ct, known := p.consented[tier]
+	if !known {
+		res.DroppedUnknownTier++
+		return nil, nil, false
+	}
+	res.ConsentGated++
+	if caller.ConsentUnknown || !ct.granted(ctx) {
+		res.DroppedConsent++
+		return nil, nil, false
+	}
+	return ct, ct.attributes, true
+}
+
+// allowedAttributes keeps the scalar attributes of rec that are in allowed
+// (plus a well-formed session id), counting in res every one it removes.
+func (p *Policy) allowedAttributes(rec *inRecord, allowed map[string]bool, res *Result) []outKV {
+	kept := []outKV{}
 	have := map[string]bool{}
 	scanned := 0
 	for _, kv := range rec.Attributes {
@@ -405,7 +445,7 @@ func (p *Policy) filterRecord(ctx context.Context, rec *inRecord, stamp string, 
 		case kv.Key == SessionIDAttribute:
 			if s := kv.Value.StringValue; s != nil && p.sessionID.MatchString(*s) {
 				have[kv.Key] = true
-				out.Attributes = append(out.Attributes, outKV{Key: kv.Key, Value: outValue{"stringValue": *s}})
+				kept = append(kept, outKV{Key: kv.Key, Value: outValue{"stringValue": *s}})
 			} else {
 				res.StrippedAttributes++
 			}
@@ -420,14 +460,9 @@ func (p *Policy) filterRecord(ctx context.Context, rec *inRecord, stamp string, 
 			continue
 		}
 		have[kv.Key] = true
-		out.Attributes = append(out.Attributes, outKV{Key: kv.Key, Value: v})
+		kept = append(kept, outKV{Key: kv.Key, Value: v})
 	}
-	// Set by the filter, last, so nothing above can have written them.
-	if tier == TierOperational && caller.UserID != "" {
-		out.Attributes = append(out.Attributes, outKV{Key: UserIDAttribute, Value: outValue{"stringValue": caller.UserID}})
-	}
-	out.Attributes = append(out.Attributes, outKV{Key: TierAttribute, Value: outValue{"stringValue": tier}})
-	return out, true
+	return kept
 }
 
 // buildEvent rebuilds a record of an event tier from its catalog entry. A
@@ -439,17 +474,10 @@ func (p *Policy) buildEvent(ct *consentedTier, tier string, rec *inRecord, out *
 		res.DroppedOverLimit++
 		return nil, false
 	}
-	vals := map[string]*anyValue{}
-	for i := range rec.Attributes {
-		kv := &rec.Attributes[i]
-		if kv.Key == TierAttribute {
-			continue
-		}
-		if _, dup := vals[kv.Key]; dup {
-			res.DroppedMalformed++
-			return nil, false
-		}
-		vals[kv.Key] = &kv.Value
+	vals, ok := eventValues(rec)
+	if !ok {
+		res.DroppedMalformed++
+		return nil, false
 	}
 
 	nameVal, ok := vals[EventNameAttribute]
@@ -499,6 +527,23 @@ func (p *Policy) buildEvent(ct *consentedTier, tier string, rec *inRecord, out *
 	}
 	out.Attributes = append(out.Attributes, outKV{Key: TierAttribute, Value: outValue{"stringValue": tier}})
 	return out, true
+}
+
+// eventValues indexes a record's attributes by key, apart from its tier. It
+// reports false for a key given twice, which has no safe reading.
+func eventValues(rec *inRecord) (map[string]*anyValue, bool) {
+	vals := map[string]*anyValue{}
+	for i := range rec.Attributes {
+		kv := &rec.Attributes[i]
+		if kv.Key == TierAttribute {
+			continue
+		}
+		if _, dup := vals[kv.Key]; dup {
+			return nil, false
+		}
+		vals[kv.Key] = &kv.Value
+	}
+	return vals, true
 }
 
 func (p *Policy) stampOf(raw json.RawMessage, stamp string) string {

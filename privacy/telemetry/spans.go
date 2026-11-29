@@ -179,33 +179,8 @@ func (r *spansRewriter) readSpan(raw any) (failedRequestSpan, bool) {
 		return s, false
 	}
 
-	attrs, _ := m["attributes"].([]any)
-	seen := map[string]bool{}
-	for _, a := range attrs {
-		kv, _ := a.(map[string]any)
-		key, _ := kv["key"].(string)
-		val, _ := kv["value"].(map[string]any)
-		// A key given twice is ambiguous: no reading of it is safe to pick.
-		if seen[key] {
-			return s, false
-		}
-		seen[key] = true
-		switch key {
-		case "http.request.method":
-			s.method, _ = val["stringValue"].(string)
-		case "http.route":
-			s.route, _ = val["stringValue"].(string)
-		case "error.code":
-			s.code, _ = val["stringValue"].(string)
-		case "http.response.status_code":
-			// Present but not a number is malformed, not a missing status:
-			// a missing one means a network failure, which is forwarded.
-			n, ok := intAttr(val["intValue"])
-			if !ok {
-				return s, false
-			}
-			s.status = n
-		}
+	if !s.readAttributes(m["attributes"]) {
+		return s, false
 	}
 	if !httpMethods[s.method] || r.routeKnown == nil || !r.routeKnown(s.route) {
 		return s, false
@@ -221,6 +196,40 @@ func (r *spansRewriter) readSpan(raw any) (failedRequestSpan, bool) {
 		return s, false
 	}
 	return s, true
+}
+
+// readAttributes fills in the span's request attributes from the OTLP
+// attribute list, and reports false for a malformed or ambiguous one.
+func (s *failedRequestSpan) readAttributes(list any) bool {
+	attrs, _ := list.([]any)
+	seen := map[string]bool{}
+	for _, a := range attrs {
+		kv, _ := a.(map[string]any)
+		key, _ := kv["key"].(string)
+		val, _ := kv["value"].(map[string]any)
+		// A key given twice is ambiguous: no reading of it is safe to pick.
+		if seen[key] {
+			return false
+		}
+		seen[key] = true
+		switch key {
+		case "http.request.method":
+			s.method, _ = val["stringValue"].(string)
+		case "http.route":
+			s.route, _ = val["stringValue"].(string)
+		case "error.code":
+			s.code, _ = val["stringValue"].(string)
+		case "http.response.status_code":
+			// Present but not a number is malformed, not a missing status:
+			// a missing one means a network failure, which is forwarded.
+			n, ok := intAttr(val["intValue"])
+			if !ok {
+				return false
+			}
+			s.status = n
+		}
+	}
+	return true
 }
 
 func (s failedRequestSpan) build() map[string]any {

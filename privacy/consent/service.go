@@ -1,3 +1,6 @@
+// Package consent records and enforces consent: the purpose registry, consent
+// events and the effective state derived from them, the anonymous consent
+// cookie, and the huma routes and middleware an app mounts.
 package consent
 
 import (
@@ -337,24 +340,8 @@ func (s *Service) Decide(ctx context.Context, sub *Subject, in *DecideInput) (*R
 	for _, p := range purposes {
 		offered[p.ID] = p
 	}
-	seen := map[string]bool{}
-	for _, d := range in.Decisions {
-		p := offered[d.Purpose]
-		switch {
-		case p == nil:
-			return nil, refuse(CodeInvalidPurpose, "unknown purpose")
-		case seen[p.ID]:
-			return nil, refuse(CodeDuplicatePurpose, "a purpose can be decided once per request")
-		case p.Necessary:
-			return nil, refuse(CodeNecessary, "a necessary purpose can't be changed")
-		case p.Kind == Processing && !sub.HasUser:
-			return nil, refuse(CodeSignInRequired, "sign in to decide this purpose")
-		case d.Granted && p.SaleOrShare && sub.GPC:
-			return nil, refuse(CodeGPCActive, "Global Privacy Control is denying this purpose")
-		case d.DocumentVersion != docs[p.Document].latest:
-			return nil, refuse(CodeDocumentChanged, "the document has changed; reload and decide again")
-		}
-		seen[p.ID] = true
+	if err := checkDecisions(in.Decisions, offered, docs, sub); err != nil {
+		return nil, err
 	}
 
 	now := s.cfg.Clock()
@@ -401,6 +388,31 @@ func (s *Service) Decide(ctx context.Context, sub *Subject, in *DecideInput) (*R
 		return nil, err
 	}
 	return &Resolved{Effective: eff, Cookie: s.cookieFrom(eff)}, nil
+}
+
+// checkDecisions refuses a batch holding a decision the subject may not make,
+// naming the first such one in order.
+func checkDecisions(decisions []DecisionInput, offered map[string]*Purpose, docs map[string]*docState, sub *Subject) error {
+	seen := map[string]bool{}
+	for _, d := range decisions {
+		p := offered[d.Purpose]
+		switch {
+		case p == nil:
+			return refuse(CodeInvalidPurpose, "unknown purpose")
+		case seen[p.ID]:
+			return refuse(CodeDuplicatePurpose, "a purpose can be decided once per request")
+		case p.Necessary:
+			return refuse(CodeNecessary, "a necessary purpose can't be changed")
+		case p.Kind == Processing && !sub.HasUser:
+			return refuse(CodeSignInRequired, "sign in to decide this purpose")
+		case d.Granted && p.SaleOrShare && sub.GPC:
+			return refuse(CodeGPCActive, "Global Privacy Control is denying this purpose")
+		case d.DocumentVersion != docs[p.Document].latest:
+			return refuse(CodeDocumentChanged, "the document has changed; reload and decide again")
+		}
+		seen[p.ID] = true
+	}
+	return nil
 }
 
 func (s *Service) decideAnonymous(ctx context.Context, sub *Subject, in *DecideInput, now time.Time) (*Resolved, error) {
