@@ -28,11 +28,11 @@ func newRequest(email string, due time.Time) (*dsr.Request, *dsr.Event) {
 	id := uuid.New()
 	received := due.Add(-30 * 24 * time.Hour)
 	return &dsr.Request{
-			ID: id, RequesterName: "Pat", RequesterEmail: email, Type: dsr.TypeAccess, Source: dsr.SourceEmail,
-			Status: dsr.StatusReceived, ReceivedAt: received, DueAt: due,
-		}, &dsr.Event{
-			RequestID: id, At: received, Actor: "test", Kind: dsr.EventReceived, ToStatus: dsr.StatusReceived,
-		}
+		ID: id, RequesterName: "Pat", RequesterEmail: email, Type: dsr.TypeAccess, Source: dsr.SourceEmail,
+		Status: dsr.StatusReceived, ReceivedAt: received, DueAt: due,
+	}, &dsr.Event{
+		RequestID: id, At: received, Actor: "test", Kind: dsr.EventReceived, ToStatus: dsr.StatusReceived,
+	}
 }
 
 // StoreSuite is the contract every dsr Store passes: an app runs it against
