@@ -218,16 +218,19 @@ and before that `self-review`.
 - **Reports from clients not yet updated** keep working. Decoding a `Record`
   maps either old name to `review`, so the report is counted under `review`
   rather than refused.
-- **Your own harness fields** need the same mapping: pass a report-level
-  harness, or any other harness you hold, through `Harness.Canonical()` before
-  comparing it with a record's.
-- **Stored totals:** a record's `Key()` maps the old names, so totals your
-  `Store` returns under one meet the next report as the same record, in the
-  service and in your own `Delta` calls alike: the first report after the
-  upgrade counts only what's new. Your stored rows still hold the old names,
-  though. Migrate them to `review` in your own migration, so history doesn't
-  split across two names and a store that's unique on the harness column
-  updates the row instead of adding one.
+- **Migrate your stored rows first. This step is required.** Rename `slop-review`
+  and `self-review` to `review` in every table that stores a harness, in a
+  migration that runs in the same deploy, before the new version serves
+  reports. The library can't map rows your own code reads: a store that
+  loads record rows and their tool rows separately, and joins them on a key
+  it builds from the columns, finds an old-name tool row matching no record,
+  and fails the load.
+- **Your own harness fields and keys** need the same mapping: pass a
+  report-level harness, or the harness of any `RecordKey` you build yourself
+  (from scanned columns, say), through `Harness.Canonical()` before comparing it
+  with a record's. `Record.Key()` already does: totals a `Store` returns under
+  an old name meet the next report as the same record, in the service and in
+  your own `Delta` calls alike.
 - **Metrics:** the `harness` label is `review` from now on. Dashboards and
   alerts that filter on `slop-review` or `self-review` need updating; earlier
   series keep their old label.
