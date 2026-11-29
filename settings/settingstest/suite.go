@@ -110,7 +110,7 @@ type scopeCase struct {
 	fn   func(t *testing.T, env *Env, sc scope, ctx context.Context, q pgstore.Querier, key uuid.UUID)
 }
 
-func latestOf(t *testing.T, sc scope, ctx context.Context, q pgstore.Querier, key uuid.UUID, names ...string) map[string]settings.Stored {
+func latestOf(ctx context.Context, t *testing.T, sc scope, q pgstore.Querier, key uuid.UUID, names ...string) map[string]settings.Stored {
 	t.Helper()
 	rows, err := sc.table.Latest(ctx, q, key, names)
 	require.NoError(t, err)
@@ -133,7 +133,7 @@ var scopeCases = []scopeCase{
 			require.NoError(t, err)
 			names = append(names, name)
 		}
-		got := latestOf(t, sc, ctx, q, key, names...)
+		got := latestOf(ctx, t, sc, q, key, names...)
 		for name, v := range values {
 			assert.Equal(t, v, got[name].Value, name)
 		}
@@ -146,7 +146,7 @@ var scopeCases = []scopeCase{
 		_, err := sc.table.Append(ctx, q, key, "b", settings.StrValue("other"))
 		require.NoError(t, err)
 
-		got := latestOf(t, sc, ctx, q, key, "a", "b", "missing")
+		got := latestOf(ctx, t, sc, q, key, "a", "b", "missing")
 		assert.Equal(t, settings.BoolValue(false), got["a"].Value)
 		assert.Equal(t, settings.StrValue("other"), got["b"].Value)
 		assert.NotContains(t, got, "missing")
@@ -161,7 +161,7 @@ var scopeCases = []scopeCase{
 		var distinct int
 		require.NoError(t, q.QueryRow(ctx, `SELECT count(DISTINCT created_at) FROM `+sc.table.Name()).Scan(&distinct))
 		require.Equal(t, 1, distinct, "the rows must tie on created_at for this test to mean anything")
-		assert.Equal(t, settings.BoolValue(true), latestOf(t, sc, ctx, q, key, "a")["a"].Value)
+		assert.Equal(t, settings.BoolValue(true), latestOf(ctx, t, sc, q, key, "a")["a"].Value)
 
 		// An index that happens to hold ties in id order would hide a query
 		// that forgot to order by id, so read again without it.
@@ -169,7 +169,7 @@ var scopeCases = []scopeCase{
 			var off string
 			require.NoError(t, q.QueryRow(ctx, `SELECT set_config($1, 'off', true)`, guc).Scan(&off))
 		}
-		assert.Equal(t, settings.BoolValue(true), latestOf(t, sc, ctx, q, key, "a")["a"].Value, "without an index")
+		assert.Equal(t, settings.BoolValue(true), latestOf(ctx, t, sc, q, key, "a")["a"].Value, "without an index")
 	}},
 	{"history is newest first and pages", func(t *testing.T, _ *Env, sc scope, ctx context.Context, q pgstore.Querier, key uuid.UUID) {
 		for i := range 5 {
@@ -196,18 +196,24 @@ var scopeCases = []scopeCase{
 	{"refuses a type it cannot store", func(t *testing.T, _ *Env, sc scope, ctx context.Context, q pgstore.Querier, key uuid.UUID) {
 		_, err := sc.table.Append(ctx, q, key, "a", settings.Value{Type: "jsonb"})
 		require.Error(t, err)
-		assert.Empty(t, latestOf(t, sc, ctx, q, key, "a"))
+		assert.Empty(t, latestOf(ctx, t, sc, q, key, "a"))
 	}},
 	{"an unknown key has no rows", func(t *testing.T, _ *Env, sc scope, ctx context.Context, q pgstore.Querier, key uuid.UUID) {
 		_, err := sc.table.Append(ctx, q, key, "a", settings.BoolValue(true))
 		require.NoError(t, err)
 
 		other := uuid.New()
-		assert.Empty(t, latestOf(t, sc, ctx, q, other, "a"))
+		assert.Empty(t, latestOf(ctx, t, sc, q, other, "a"))
 		history, err := sc.table.History(ctx, q, other, "a", 0, 10)
 		require.NoError(t, err)
 		assert.Empty(t, history)
 	}},
+}
+
+// sharedValue names the scope and the owner, so a read that crosses either
+// shows up as the wrong value.
+func sharedValue(sc scope, key uuid.UUID) settings.Value {
+	return settings.StrValue(sc.name + "/" + key.String())
 }
 
 // isolation writes the same name in every scope, and in every actor's, and
@@ -217,61 +223,80 @@ func isolation(t *testing.T, f Fixture) {
 	env := f.Open(t)
 	scopes := f.scopes()
 
-	// Each owner writes "shared" in each scope, with a value naming the scope
-	// and the owner. Two members of a tenant share its tenant-wide key, so the
-	// first of them writes it.
-	value := func(sc scope, key uuid.UUID) settings.Value {
-		return settings.StrValue(sc.name + "/" + key.String())
-	}
+	// Two members of a tenant share its tenant-wide key, so the first of them
+	// writes it.
 	written := map[string]bool{}
 	for _, a := range env.Members {
 		require.NoError(t, env.As(ctx, a, func(ctx context.Context, q pgstore.Querier) error {
-			for _, sc := range scopes {
-				key := sc.key(a)
-				if written[sc.name+key.String()] {
-					continue
-				}
-				written[sc.name+key.String()] = true
-				if _, err := sc.table.Append(ctx, q, key, "shared", value(sc, key)); err != nil {
-					return err
-				}
-			}
-			return nil
+			return writeShared(ctx, scopes, a, q, written)
 		}))
 	}
 
 	for who, a := range env.Members {
 		require.NoError(t, env.As(ctx, a, func(ctx context.Context, q pgstore.Querier) error {
 			for _, sc := range scopes {
-				// Its own key reads its own value, and only the scope's own table
-				// is read: the value names the scope it was written in.
-				own := sc.key(a)
-				assert.Equal(t, value(sc, own), latestOf(t, sc, ctx, q, own, "shared")["shared"].Value, "%s, member %d", sc.name, who)
-				history, err := sc.table.History(ctx, q, own, "shared", 0, 10)
-				require.NoError(t, err)
-				require.Len(t, history, 1, "%s, member %d", sc.name, who)
-				assert.Equal(t, value(sc, own), history[0].Value)
-
-				// Another owner's key reads nothing, whether it is in the same
-				// tenant or another: tenant row-level security for a tenant's,
-				// and the per-user policy for a user's. A global table has no
-				// such policy, as the user's id is its only guard, so another
-				// user's key there is the app's to withhold.
+				p := probe{t: t, sc: sc, q: q}
+				p.readOwn(ctx, a, who)
 				if sc.table == f.Global {
+					// A global table has no per-user policy, as the user's id is
+					// its only guard, so another user's key there is the app's to
+					// withhold.
 					continue
 				}
-				for other, o := range env.Members {
-					if sc.key(o) == own {
-						continue
-					}
-					assert.Empty(t, latestOf(t, sc, ctx, q, sc.key(o), "shared"), "%s: member %d reading member %d", sc.name, who, other)
-					history, err := sc.table.History(ctx, q, sc.key(o), "shared", 0, 10)
-					require.NoError(t, err)
-					assert.Empty(t, history, "%s: member %d reading member %d", sc.name, who, other)
-				}
+				p.readOthers(ctx, env, a, who)
 			}
 			return nil
 		}))
+	}
+}
+
+func writeShared(ctx context.Context, scopes []scope, a Actor, q pgstore.Querier, written map[string]bool) error {
+	for _, sc := range scopes {
+		key := sc.key(a)
+		if written[sc.name+key.String()] {
+			continue
+		}
+		written[sc.name+key.String()] = true
+		if _, err := sc.table.Append(ctx, q, key, "shared", sharedValue(sc, key)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// probe reads one scope's table as the actor the transaction q is scoped to.
+type probe struct {
+	t  *testing.T
+	sc scope
+	q  pgstore.Querier
+}
+
+// readOwn checks that an owner's own key reads its own value, and only the
+// scope's own table is read: the value names the scope it was written in.
+func (p probe) readOwn(ctx context.Context, a Actor, who int) {
+	t, sc, q := p.t, p.sc, p.q
+	own := sc.key(a)
+	assert.Equal(t, sharedValue(sc, own), latestOf(ctx, t, sc, q, own, "shared")["shared"].Value, "%s, member %d", sc.name, who)
+	history, err := sc.table.History(ctx, q, own, "shared", 0, 10)
+	require.NoError(t, err)
+	require.Len(t, history, 1, "%s, member %d", sc.name, who)
+	assert.Equal(t, sharedValue(sc, own), history[0].Value)
+}
+
+// readOthers checks that another owner's key reads nothing, whether it is in
+// the same tenant or another: tenant row-level security for a tenant's, and
+// the per-user policy for a user's.
+func (p probe) readOthers(ctx context.Context, env *Env, a Actor, who int) {
+	t, sc, q := p.t, p.sc, p.q
+	own := sc.key(a)
+	for other, o := range env.Members {
+		if sc.key(o) == own {
+			continue
+		}
+		assert.Empty(t, latestOf(ctx, t, sc, q, sc.key(o), "shared"), "%s: member %d reading member %d", sc.name, who, other)
+		history, err := sc.table.History(ctx, q, sc.key(o), "shared", 0, 10)
+		require.NoError(t, err)
+		assert.Empty(t, history, "%s: member %d reading member %d", sc.name, who, other)
 	}
 }
 

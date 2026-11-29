@@ -1,3 +1,6 @@
+// Package settings holds the database-free half of typed settings: values,
+// the registry of known settings with their defaults and validation, and the
+// Store interface a backend implements.
 package settings
 
 import "errors"
