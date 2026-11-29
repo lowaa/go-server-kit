@@ -18,7 +18,7 @@ read together, or settings that must be edited in place without history.
 
 | Package | What it holds |
 |---|---|
-| `settings` (module root) | No database. `Value`/`Type`; the `Registry` of known settings, their defaults and a per-setting `Validate` hook ("must be a valid IANA zone"); `Stored`/`Change`; the `Store` interface |
+| `settings` | No database. `Value`/`Type`; the `Registry` of known settings, their defaults and a per-setting `Validate` hook ("must be a valid IANA zone"); `Stored`/`Change`; the `Store` interface |
 | `pgstore` | On db's engine: a `Table` for one explicit table and scope, with the typed scanning and inserting and the latest-per-name and history queries; a `Store` over it |
 | `settingstest` | `Run`, the conformance suite every app's tables must pass, run against the app's own tables |
 

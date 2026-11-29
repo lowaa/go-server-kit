@@ -1,4 +1,4 @@
-# go-throttle
+# throttle
 
 A database-backed per-key allowance (spending limits): how often one
 subject, a user say, may take an action, with the count kept in Postgres so
@@ -10,12 +10,12 @@ service creates in its own schema and the API.
 go get github.com/lowaa/go-server-kit
 ```
 
-It builds on [go-db](../db/README.md) (the `engine` package).
+It builds on [db](../db/README.md) (the `engine` package).
 
 ## Tests
 
 `./test.sh` runs lint and the tests. The tests run against real Postgres,
-started by go-db's `dbtest` harness with testcontainers, so they need Docker.
+started by db's `dbtest` harness with testcontainers, so they need Docker.
 `testdata/migrations` holds the throttle table's migration for those tests; a
 service's own migration creates the real table.
 [`CONTRIBUTING.md`](../CONTRIBUTING.md) has the rest.

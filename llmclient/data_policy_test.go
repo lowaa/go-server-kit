@@ -95,7 +95,8 @@ func TestOpenRouter_NoProviderUnderThePolicyFailsClearly(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, pe.Status)
 	assert.Contains(t, err.Error(), "openai/m")
 	assert.Contains(t, err.Error(), "zdr data_collection=deny only=openai")
-	assert.NotContains(t, err.Error(), "travel plans")
+	// One word of the request, so a partial echo fails too.
+	assert.NotContains(t, err.Error(), "travel")
 }
 
 // Without a policy a 404 is just OpenRouter's (an unknown model, say), not

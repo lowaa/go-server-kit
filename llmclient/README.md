@@ -60,7 +60,8 @@ properties in `required` and sets `"additionalProperties": false`.
 own types and validate what they act on.
 
 A provider's error response can quote the request back, so its body is
-kept out of the error (whose text reaches workflow history and job rows)
+kept out of the error (whose text often outlives logs, stored with a job's
+record, say)
 and logged instead, to the handler `WithLogHandler` gives, under the
 caller's context so a trace-aware handler joins it to the caller's log.
 Give it a handler whose records may hold request text: logs that rotate
@@ -157,8 +158,9 @@ serve a model with zero retention.
 Package `deidentifying` (`github.com/lowaa/go-server-kit/llmclient/deidentifying`)
 wraps any `Completer` so that personal identifiers are stripped from every
 request, through [deidentify](../deidentify/README.md), and put back in the
-answer. Every app should use it; read deidentify's README for what it does
-and does not remove (identifiers, not everything sensitive).
+answer. Callers should use it; read deidentify's README for what it does
+and does not remove (identifiers, not the content around them, such as
+health data).
 
 ```go
 completer, err := deidentifying.New(llmclient.NewOpenRouterCompleter(...),

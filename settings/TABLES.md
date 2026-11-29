@@ -1,9 +1,9 @@
 # The settings tables
 
-An app creates its own tables in its own migrations; this module ships no
+An app creates its own tables in its own migrations; this library ships no
 migrations. `pgstore` is written against exactly these shapes, and
 `pgstore/tables_test.go` fails if the SQL below drifts from the copies the
-module's tests run on (`pgstore/testdata/migrations`).
+library's tests run on (`pgstore/testdata/migrations`).
 
 All three share the same row layout: an append-only typed log, one row per
 change, the newest row per `setting_name` wins. "Newest" is the highest `id`

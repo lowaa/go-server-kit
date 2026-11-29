@@ -12,8 +12,7 @@ import (
 // only the status and the provider's error code, never the provider's
 // message or response body: a provider can echo the request back in
 // those (some quote the offending input in a 4xx), and an error's text
-// ends up in places that outlive a log -- workflow history, a job's error
-// column. The body goes to the Completer's log handler instead (see
+// ends up in places that outlive a log, such as a job's stored error. The body goes to the Completer's log handler instead (see
 // WithLogHandler).
 type ProviderError struct {
 	Provider string
