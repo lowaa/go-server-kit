@@ -1,0 +1,3 @@
+# The *.golden.md files are written by `go test ./privacy/inventory -update`
+# (TestFragmentsAreGolden). synthetic.yaml is hand-written.
+*.golden.md linguist-generated=true
