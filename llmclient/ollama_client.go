@@ -198,10 +198,10 @@ func (o orderedObject[V]) MarshalJSON() ([]byte, error) {
 }
 
 const (
-	// maxOllamaLineBytes bounds one line of a response, as Ollama's client
-	// did: a non-streamed answer is a single line, so this is the largest
-	// answer read.
-	maxOllamaLineBytes = 8 << 20
+	// maxOllamaAnswerBytes bounds a response: its one line, as Ollama's
+	// client did, and its lines together when the server streams anyway,
+	// which that client left unbounded.
+	maxOllamaAnswerBytes = 8 << 20
 	// maxOllamaErrorBytes bounds what is read of an error response. Only
 	// its first line is used, and only maxLoggedBody of that is logged.
 	maxOllamaErrorBytes = 64 << 10
@@ -243,6 +243,8 @@ type ollamaErrorBody struct {
 type ollamaStreamError struct{ text string }
 
 func (e *ollamaStreamError) Error() string { return e.text }
+
+var errAnswerTooLong = errors.New("llmclient: ollama's answer is over the size limit")
 
 // ollamaClient speaks the two endpoints of Ollama's API this package uses.
 // It never signs requests: a self-hosted server doesn't check signatures,
@@ -294,6 +296,8 @@ func (c *ollamaClient) stream(ctx context.Context, endpoint string, body any, fn
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/x-ndjson")
+	// No User-Agent of Ollama's: this is not its CLI, and the server
+	// treats requests alike whatever they claim to be.
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return err
@@ -304,9 +308,13 @@ func (c *ollamaClient) stream(ctx context.Context, endpoint string, body any, fn
 		return statusError(resp)
 	}
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64<<10), maxOllamaLineBytes)
+	scanner.Buffer(make([]byte, 0, 64<<10), maxOllamaAnswerBytes)
+	read := 0
 	for scanner.Scan() {
 		line := scanner.Bytes()
+		if read += len(line); read > maxOllamaAnswerBytes {
+			return errAnswerTooLong
+		}
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}

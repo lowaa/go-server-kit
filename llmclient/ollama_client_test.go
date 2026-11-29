@@ -223,8 +223,30 @@ func TestOllamaWire_Responses(t *testing.T) {
 		assert.ErrorIs(t, err, errBadToolArguments)
 	})
 
+	t.Run("chunks longer than the limit together are an error", func(t *testing.T) {
+		chunk := `{"response":"` + strings.Repeat("a", maxOllamaAnswerBytes/2) + `","done":false}` + "\n"
+		c, _ := wireServer(t, http.StatusOK, chunk+chunk)
+		_, err := c.Complete(context.Background(), testRequest())
+		var pe *ProviderError
+		require.ErrorAs(t, err, &pe)
+		assert.Equal(t, ProviderError{Provider: "ollama"}, *pe)
+	})
+
+	t.Run("chunks exactly at the limit together are an answer", func(t *testing.T) {
+		line := func(open, end string) string {
+			head, tail := `{"response":"`+open, end+`","done":false}`
+			return head + strings.Repeat("a", maxOllamaAnswerBytes/2-len(head)-len(tail)) + tail
+		}
+		first, second := line(`\"`, ""), line("", `\"`)
+		require.Equal(t, maxOllamaAnswerBytes, len(first)+len(second))
+		c, _ := wireServer(t, http.StatusOK, first+"\n"+second+"\n")
+		raw, err := c.Complete(context.Background(), testRequest())
+		require.NoError(t, err)
+		assert.True(t, strings.HasPrefix(string(raw), `"aaa`) && strings.HasSuffix(string(raw), `aaa"`))
+	})
+
 	t.Run("a line longer than the limit is an error, not a short answer", func(t *testing.T) {
-		long := `{"response":"` + strings.Repeat("a", maxOllamaLineBytes) + `","done":true}`
+		long := `{"response":"` + strings.Repeat("a", maxOllamaAnswerBytes) + `","done":true}`
 		c, _ := wireServer(t, http.StatusOK, long)
 		_, err := c.Complete(context.Background(), testRequest())
 		var pe *ProviderError
@@ -244,6 +266,8 @@ func TestOllamaWire_Errors(t *testing.T) {
 		{"a 4xx with Ollama's JSON error", http.StatusBadRequest, `{"error":"` + echoed + `"}`,
 			ProviderError{Provider: "ollama", Status: 400}, "400 Bad Request: " + echoed},
 		{"a 4xx that isn't JSON: its first line", http.StatusNotFound, echoed + "\nmore",
+			ProviderError{Provider: "ollama", Status: 404}, "404 Not Found: " + echoed},
+		{"a 4xx that isn't JSON, with CRLF line ends", http.StatusNotFound, echoed + "\r\nmore",
 			ProviderError{Provider: "ollama", Status: 404}, "404 Not Found: " + echoed},
 		{"a 401 with Ollama's JSON error leaves the message out", http.StatusUnauthorized, `{"error":"` + echoed + `","signin_url":"https://example.test/signin"}`,
 			ProviderError{Provider: "ollama", Status: 401}, "401 Unauthorized"},
