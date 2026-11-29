@@ -1,6 +1,7 @@
 package llmusage
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -29,9 +30,10 @@ const (
 type Harness string
 
 const (
-	HarnessClaude     Harness = "claude"
-	HarnessPi         Harness = "pi"
-	HarnessSlopReview Harness = "slop-review"
+	HarnessClaude Harness = "claude"
+	HarnessPi     Harness = "pi"
+	// HarnessReview is a code reviewer's own agent loop.
+	HarnessReview Harness = "review"
 	// HarnessApp is an app's own server calling a model for one of its
 	// features (a chat feature, say), rather than an agent's session. It
 	// uses no tools the table maps, so its tools are all CategoryOther.
@@ -40,8 +42,28 @@ const (
 
 var (
 	validBillingModes = map[BillingMode]bool{BillingMetered: true, BillingSubscription: true}
-	validHarnesses    = map[Harness]bool{HarnessClaude: true, HarnessPi: true, HarnessSlopReview: true, HarnessApp: true}
+	validHarnesses    = map[Harness]bool{HarnessClaude: true, HarnessPi: true, HarnessReview: true, HarnessApp: true}
+
+	// legacyHarnesses are the names reviewers reported under before
+	// "review". A client still sending one is counted as review rather than
+	// refused, so its usage isn't lost while it catches up.
+	legacyHarnesses = map[Harness]Harness{"slop-review": HarnessReview, "self-review": HarnessReview}
 )
+
+// UnmarshalJSON reads a harness, mapping a legacy reviewer name to
+// HarnessReview, so a report from a client not yet updated is accepted and
+// lands under the one label.
+func (h *Harness) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	*h = Harness(s)
+	if current, ok := legacyHarnesses[*h]; ok {
+		*h = current
+	}
+	return nil
+}
 
 // Record is one unit of usage for one model: the full totals so far for
 // one transcript (or run), not an increment. It is the wire format a

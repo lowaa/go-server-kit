@@ -82,10 +82,10 @@ var slopHausTools = map[string]bool{
 	"chat_post": true, "chat_read": true, "integration_lock": true, "integration_unlock": true,
 }
 
-// slopReviewTools are a code-review harness's reviewer tools. Its git_* tools read
+// reviewTools are a code-review harness's reviewer tools. Its git_* tools read
 // repository content through fixed git queries, so they are file reads,
 // not bash.
-var slopReviewTools = map[string]string{
+var reviewTools = map[string]string{
 	"read_file": CategoryFileRead,
 	"get_diff":  CategoryFileRead,
 	"git_show":  CategoryFileRead,
@@ -116,8 +116,8 @@ func Categorize(harness Harness, toolName string) (category, tool string) {
 			return CategoryMCPPrefix + SlopHausMCPServer, toolName
 		}
 		table = piTools
-	case HarnessSlopReview:
-		table = slopReviewTools
+	case HarnessReview:
+		table = reviewTools
 	}
 	if c, ok := table[toolName]; ok {
 		return c, toolName

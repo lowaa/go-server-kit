@@ -62,6 +62,10 @@ func TestValidate_Mutations(t *testing.T) {
 		{name: "model 128 chars", mutate: func(r *llmusage.Record) { r.Model = strings.Repeat("m", 128) }, valid: true},
 		{name: "harness codex", mutate: func(r *llmusage.Record) { r.Harness = "codex" }},
 		{name: "harness app", mutate: func(r *llmusage.Record) { r.Harness = llmusage.HarnessApp }, valid: true},
+		{name: "harness review", mutate: func(r *llmusage.Record) { r.Harness = llmusage.HarnessReview }, valid: true},
+		// Only a decoded report's legacy name is mapped; set directly, it's
+		// not a harness.
+		{name: "harness slop-review set directly", mutate: func(r *llmusage.Record) { r.Harness = "slop-review" }},
 		{name: "billing mode free", mutate: func(r *llmusage.Record) { r.BillingMode = "free" }},
 
 		{name: "requests negative", mutate: func(r *llmusage.Record) { r.Requests = -1 }},
@@ -253,6 +257,27 @@ func TestRecordJSON_Golden(t *testing.T) {
 	out, err := json.Marshal(&want)
 	require.NoError(t, err)
 	assert.JSONEq(t, goldenRecordJSON, string(out))
+}
+
+// A report from a reviewer still sending its old harness name is counted
+// as review, not refused; any other name is decoded as it is, and Validate
+// refuses it.
+func TestRecordJSON_LegacyReviewHarnessesDecodeAsReview(t *testing.T) {
+	for _, tc := range []struct{ sent, want string }{
+		{"slop-review", "review"},
+		{"self-review", "review"},
+		{"review", "review"},
+		{"pi", "pi"},
+		{"codex", "codex"},
+	} {
+		t.Run(tc.sent, func(t *testing.T) {
+			var got llmusage.Record
+			require.NoError(t, json.Unmarshal([]byte(`{"harness":"`+tc.sent+`"}`), &got))
+			assert.Equal(t, llmusage.Harness(tc.want), got.Harness)
+		})
+	}
+	var bad llmusage.Record
+	require.Error(t, json.Unmarshal([]byte(`{"harness":7}`), &bad), "a harness must be a string")
 }
 
 func TestRecordJSON_OmitsEmptyOptionalFields(t *testing.T) {

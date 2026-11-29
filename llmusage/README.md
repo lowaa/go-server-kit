@@ -23,7 +23,9 @@ built here, with the same names and labels.
 | `llmusagetest` | `StoreSuite`, the tests every app's `Store` must pass, and `MemStore` |
 | `cmd/genprices` | Regenerates `pricing/prices_gen.go` |
 
-`Record.Harness` says what ran the model: `claude`, `pi`, `slop-review`, or
+`Record.Harness` says what ran the model: `claude`, `pi`, `review` (a code
+reviewer's agent loop; a report naming the older `slop-review` or
+`self-review` is read as `review`), or
 `app` -- an app's own server calling a model for one of its features,
 which maps no tool names, so its tools are all
 `other`.
