@@ -1,0 +1,21 @@
+# Per-package mutation score (percent), ratcheted by `ratchet mutation`.
+# A score may rise; a fall of more than 2.0 points fails.
+
+./auth/audit 83.3
+./auth/auth 100.0
+./auth/authn 90.2
+./auth/clientip 100.0
+./auth/email 95.8
+./auth/login 81.9
+./auth/ratelimit 87.2
+./clock 85.7
+./db/cmd/go-db 100.0
+./db/internal/migrationgen 91.7
+./deidentify 82.7
+./llmusage 89.5
+./llmusage/internal/pricegen 91.7
+./llmusage/llmusagetest 47.1
+./llmusage/pricing 50.0
+./web/httpx 100.0
+./web/middleware 100.0
+./web/server 54.5

@@ -1,0 +1,35 @@
+# Per-package statement coverage (percent), ratcheted by `ratchet coverage`.
+# A score may rise; a fall of more than 0.1 points fails.
+
+./auth/audit 100.0
+./auth/audit/audittest 100.0
+./auth/auth 87.7
+./auth/authn 98.9
+./auth/authn/authntest 0.0
+./auth/clientip 96.0
+./auth/email 78.4
+./auth/login 88.8
+./auth/login/logintest 83.0
+./auth/ratelimit 98.7
+./clock 84.7
+./clock/clocktest 100.0
+./db/cmd/demo-api 0.0
+./db/cmd/go-db 77.4
+./db/dbtest 75.1
+./db/engine 93.8
+./db/internal/dbtestutil 82.1
+./db/internal/demo 75.0
+./db/internal/migrationgen 81.1
+./db/migrations 85.5
+./db/pgerr 100.0
+./db/tenancy 82.4
+./deidentify 96.4
+./llmusage 98.2
+./llmusage/cmd/genprices 66.7
+./llmusage/internal/pricegen 96.5
+./llmusage/llmusagetest 96.5
+./llmusage/pricing 100.0
+./web/httpx 100.0
+./web/middleware 98.3
+./web/server 100.0
+total 87.5
