@@ -13,7 +13,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ollama/ollama/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -174,21 +173,20 @@ func TestOllamaCompleter_ProviderErrors(t *testing.T) {
 	}{
 		{
 			name:     "a status error",
-			genErr:   api.StatusError{StatusCode: http.StatusBadRequest, Status: "400 Bad Request", ErrorMessage: echoed},
+			genErr:   &ollamaStatusError{StatusCode: http.StatusBadRequest, Status: "400 Bad Request", Message: echoed},
 			want:     &ProviderError{Provider: "ollama", Status: http.StatusBadRequest},
 			wantBody: "400 Bad Request: " + echoed,
 		},
 		{
 			name:     "an authorization error",
-			genErr:   api.AuthorizationError{StatusCode: http.StatusUnauthorized, Status: "401 Unauthorized"},
+			genErr:   &ollamaStatusError{StatusCode: http.StatusUnauthorized, Status: "401 Unauthorized"},
 			want:     &ProviderError{Provider: "ollama", Status: http.StatusUnauthorized},
 			wantBody: "401 Unauthorized",
 		},
 		{
-			// The api client returns an error in a successful response, or
-			// a line it can't parse, as errors.New of the server's text.
-			name:     "the server's text as a bare error",
-			genErr:   errors.New(echoed),
+			// An error in a successful response, or a line that isn't JSON.
+			name:     "the server's text in a stream error",
+			genErr:   &ollamaStreamError{text: echoed},
 			want:     &ProviderError{Provider: "ollama"},
 			wantBody: echoed,
 		},

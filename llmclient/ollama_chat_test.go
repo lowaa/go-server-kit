@@ -135,6 +135,24 @@ func TestOllamaCompleter_Chat(t *testing.T) {
 		assert.ErrorIs(t, err, errNoAnswer)
 	})
 
+	t.Run("sends nothing when a system slot has no data", func(t *testing.T) {
+		c, got := ollamaServer(t, http.StatusOK, ollamaToolCallBody)
+		req := chatRequest()
+		req.System, req.SystemData = "choose from {{cats}}", map[string]string{}
+		_, err := c.Chat(context.Background(), req)
+		assert.ErrorContains(t, err, "slots with no data")
+		assert.Empty(t, *got)
+	})
+
+	t.Run("sends nothing when a tool's schema is not one Ollama reads", func(t *testing.T) {
+		c, got := ollamaServer(t, http.StatusOK, ollamaToolCallBody)
+		req := chatRequest()
+		req.Tools[0].Parameters = json.RawMessage(`{"type":"object","properties":{"city":{"type":5}}}`)
+		_, err := c.Chat(context.Background(), req)
+		assert.ErrorContains(t, err, `tool "get_weather": parameters are not a schema ollama reads`)
+		assert.Empty(t, *got)
+	})
+
 	t.Run("sends nothing for an invalid request", func(t *testing.T) {
 		c, got := ollamaServer(t, http.StatusOK, ollamaToolCallBody)
 		_, err := c.Chat(context.Background(), &ChatRequest{})

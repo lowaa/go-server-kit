@@ -235,6 +235,12 @@ func TestChatRequest_Validate(t *testing.T) {
 		"call without id":       {func(r *ChatRequest) { r.Messages[1].ToolCalls[0].ID = "" }, "needs an id"},
 		"call args not object":  {func(r *ChatRequest) { r.Messages[1].ToolCalls[0].Arguments = json.RawMessage(`[1]`) }, "not a JSON object"},
 		"bad tool name":         {func(r *ChatRequest) { r.Tools[0].Name = "get weather" }, "name must be"},
+		// Tools are checked before messages, so a request wrong in both is
+		// reported by its tools.
+		"bad tool and bad message": {func(r *ChatRequest) {
+			r.Tools[0].Name = "get weather"
+			r.Messages[0].Role = "system"
+		}, "name must be"},
 		"duplicate tool":        {func(r *ChatRequest) { r.Tools = append(r.Tools, r.Tools[0]) }, "defined twice"},
 		"parameters not object": {func(r *ChatRequest) { r.Tools[0].Parameters = json.RawMessage(`"x"`) }, "JSON Schema object"},
 		"result answered twice": {func(r *ChatRequest) { r.Messages = append(r.Messages, r.Messages[2]) }, "answers no outstanding tool call"},

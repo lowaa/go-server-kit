@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/ollama/ollama/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -14,9 +13,9 @@ type mockOllamaGenerator struct {
 	mock.Mock
 }
 
-func (m *mockOllamaGenerator) Generate(ctx context.Context, req *api.GenerateRequest, fn api.GenerateResponseFunc) error {
+func (m *mockOllamaGenerator) Generate(ctx context.Context, req *ollamaGenerateRequest, fn func(*ollamaGenerateResponse) error) error {
 	args := m.Called(ctx, req)
-	if resp, ok := args.Get(0).(api.GenerateResponse); ok {
+	if resp, ok := args.Get(0).(*ollamaGenerateResponse); ok {
 		if err := fn(resp); err != nil {
 			return err
 		}
@@ -24,7 +23,7 @@ func (m *mockOllamaGenerator) Generate(ctx context.Context, req *api.GenerateReq
 	return args.Error(1)
 }
 
-func (m *mockOllamaGenerator) Chat(context.Context, *api.ChatRequest, api.ChatResponseFunc) error {
+func (m *mockOllamaGenerator) Chat(context.Context, *ollamaChatRequest, func(*ollamaChatResponse) error) error {
 	panic("Chat is tested against an HTTP server")
 }
 
@@ -34,13 +33,13 @@ func TestOllamaCompleter_Complete(t *testing.T) {
 		gen := &mockOllamaGenerator{}
 		gen.On("Generate", mock.MatchedBy(func(got context.Context) bool {
 			return got.Value(ctxKey{}) == "caller"
-		}), mock.MatchedBy(func(req *api.GenerateRequest) bool {
+		}), mock.MatchedBy(func(req *ollamaGenerateRequest) bool {
 			return req.Model == "llama3.2" &&
 				req.System == "be helpful" &&
 				req.Prompt == "form text" &&
 				string(req.Format) == testSchema &&
 				req.Stream != nil && !*req.Stream
-		})).Return(api.GenerateResponse{Response: `{"a":"x"}`}, nil)
+		})).Return(&ollamaGenerateResponse{Response: `{"a":"x"}`}, nil)
 
 		_, err := newOllamaCompleter(gen, "llama3.2").Complete(ctx, testRequest())
 		require.NoError(t, err)
@@ -49,9 +48,9 @@ func TestOllamaCompleter_Complete(t *testing.T) {
 
 	t.Run("sends the system prompt with its slots filled", func(t *testing.T) {
 		gen := &mockOllamaGenerator{}
-		gen.On("Generate", mock.Anything, mock.MatchedBy(func(req *api.GenerateRequest) bool {
+		gen.On("Generate", mock.Anything, mock.MatchedBy(func(req *ollamaGenerateRequest) bool {
 			return req.System == `choose from ["a"]`
-		})).Return(api.GenerateResponse{Response: `{"a":"x"}`}, nil)
+		})).Return(&ollamaGenerateResponse{Response: `{"a":"x"}`}, nil)
 
 		req := testRequest()
 		req.System, req.SystemData = "choose from {{cats}}", map[string]string{"cats": `["a"]`}
@@ -71,7 +70,7 @@ func TestOllamaCompleter_Complete(t *testing.T) {
 
 	t.Run("returns the response as raw JSON", func(t *testing.T) {
 		gen := &mockOllamaGenerator{}
-		gen.On("Generate", mock.Anything, mock.Anything).Return(api.GenerateResponse{Response: `{"a":"x"}`}, nil)
+		gen.On("Generate", mock.Anything, mock.Anything).Return(&ollamaGenerateResponse{Response: `{"a":"x"}`}, nil)
 
 		raw, err := newOllamaCompleter(gen, "llama3.2").Complete(context.Background(), testRequest())
 		require.NoError(t, err)
@@ -80,7 +79,7 @@ func TestOllamaCompleter_Complete(t *testing.T) {
 
 	t.Run("errors on non-JSON model output", func(t *testing.T) {
 		gen := &mockOllamaGenerator{}
-		gen.On("Generate", mock.Anything, mock.Anything).Return(api.GenerateResponse{Response: "not json"}, nil)
+		gen.On("Generate", mock.Anything, mock.Anything).Return(&ollamaGenerateResponse{Response: "not json"}, nil)
 
 		_, err := newOllamaCompleter(gen, "llama3.2").Complete(context.Background(), testRequest())
 		assert.ErrorIs(t, err, errNotJSON)

@@ -23,7 +23,7 @@ than a change to every caller.
 | `UnrestoredError` | A de-identified answer with values still holding tokens; `Blanked()` is the answer with those values null |
 | `ProviderError` | A provider refusing or failing a request: `Provider`, `Status`, `Code` only -- never its message or body, which can echo the request |
 | `NewOpenRouterCompleter(baseURL, apiKey, model, opts...)` | OpenRouter's strict structured outputs; `DefaultOpenRouterBaseURL` for OpenRouter itself, another base URL for a stand-in speaking the same API (a mock in an e2e stack, say) |
-| `NewOllamaCompleter(host, model, opts...)` | An Ollama server's structured outputs |
+| `NewOllamaCompleter(host, model, opts...)` | A self-hosted Ollama server's structured outputs (see Ollama below) |
 | `Chatter` | `Chat(ctx, *ChatRequest) (*ChatResponse, error)` and `Info()`: one turn of a conversation, with tools. Both completers implement it |
 | `ChatRequest`, `Message`, `Tool`, `ToolCall` | The conversation so far (user, assistant, tool-result messages), the tools on offer (name, description, JSON Schema parameters), and what the assistant asked for (id, name, JSON arguments) |
 | `ChatResponse` | The assistant's `Message` (text, tool calls, or both), `Usage`, the `Model` the provider reports, `FinishReason`, and `Unrestored` (de-identification, below) |
@@ -108,9 +108,10 @@ for range maxRounds {
   differ from the model asked for; `Usage` is zero if it reported none, and
   its `CostMicros` is what OpenRouter says it charged (nil when it doesn't).
 - Errors are `ProviderError` and `DataPolicyError`, as for `Complete`.
-- Ollama: tool parameters are typed by Ollama's client, so a schema keeps
-  only the keywords it models (types, descriptions, enums, `required`,
-  nested `properties` and `items`); a call without an id gets a random `ollama_call_<hex>`.
+- Ollama: tool parameters are typed, as by Ollama's own client, so a
+  schema keeps only the keywords it models (types, descriptions, enums,
+  `anyOf`, `required`, nested `properties` and `items`); a call without
+  an id gets a random `ollama_call_<hex>`.
 - Streaming is not supported.
 
 ### Tools under a data policy
@@ -131,6 +132,19 @@ given the tool result, with usage and the model reported. OpenRouter's
 `/endpoints/zdr` lists Azure endpoints for it (`azure`, `azure/eu`,
 `azure/us`). Re-check with those two endpoints before choosing another
 model; support for tools is per model.
+
+## Ollama
+
+`NewOllamaCompleter` talks to an Ollama server over its HTTP API
+(`/api/generate`, `/api/chat`) with a small client of its own, not
+`github.com/ollama/ollama/api`: that module is the whole Ollama server,
+and its advisories came with it. Requests carry what Ollama's client sent
+for the same calls.
+
+It is for a self-hosted server, at the host it is given. Requests are
+never signed: `OLLAMA_AUTH` and `~/.ollama/id_ed25519` are not read, and
+`https://ollama.com` is not supported as a direct host. Point the client at
+a local Ollama, which reaches ollama.com's cloud models itself.
 
 ## Data policy
 
