@@ -80,11 +80,21 @@ func hourly(name string, limit int) throttle.Action {
 	return throttle.Action{Name: name, Windows: []throttle.Window{{Limit: limit, Period: time.Hour}}}
 }
 
-func requireRefused(t *testing.T, err error) *throttle.RefusedError {
+// refusal is err as a *RefusedError, failing the test if it is not one.
+func refusal(t *testing.T, err error) *throttle.RefusedError {
 	t.Helper()
 	var refused *throttle.RefusedError
 	require.ErrorAs(t, err, &refused)
 	return refused
+}
+
+// requireRefused is refusal for a test that checks only that err is one.
+// It returns nothing because a *RefusedError is itself an error: errcheck
+// reports one left unused.
+func requireRefused(t *testing.T, err error) {
+	t.Helper()
+	var refused *throttle.RefusedError
+	require.ErrorAs(t, err, &refused)
 }
 
 func countEvents(t *testing.T, q engine.Querier, action string) int {
@@ -200,7 +210,7 @@ func TestReserve_SlidingWindow(t *testing.T) {
 		c.advance(10 * time.Minute)
 	}
 
-	refused := requireRefused(t, th.Reserve(ctx, "upload", "alice"))
+	refused := refusal(t, th.Reserve(ctx, "upload", "alice"))
 	assert.Equal(t, "upload", refused.Action)
 	assert.Equal(t, throttle.Window{Limit: 3, Period: time.Hour}, refused.Window)
 	assert.Equal(t, 30*time.Minute, refused.RetryAfter, "the first attempt, 30 minutes ago, ages out in 30 more")
@@ -225,7 +235,7 @@ func TestReserve_EveryWindowMustHaveRoom(t *testing.T) {
 	c.advance(time.Minute)
 	require.NoError(t, th.Reserve(ctx, "llm", "alice")) // t+1m
 
-	refused := requireRefused(t, th.Reserve(ctx, "llm", "alice"))
+	refused := refusal(t, th.Reserve(ctx, "llm", "alice"))
 	assert.Equal(t, time.Hour, refused.Window.Period, "only the hourly window is full")
 	assert.Equal(t, 59*time.Minute, refused.RetryAfter)
 
@@ -234,12 +244,12 @@ func TestReserve_EveryWindowMustHaveRoom(t *testing.T) {
 	c.advance(time.Minute)
 	require.NoError(t, th.Reserve(ctx, "llm", "alice")) // t+62m
 
-	refused = requireRefused(t, th.Reserve(ctx, "llm", "alice"))
+	refused = refusal(t, th.Reserve(ctx, "llm", "alice"))
 	assert.Equal(t, 24*time.Hour, refused.Window.Period, "both are full; the daily one frees up last")
 	assert.Equal(t, 24*time.Hour-62*time.Minute, refused.RetryAfter)
 
 	c.advance(time.Hour) // t+122m
-	refused = requireRefused(t, th.Reserve(ctx, "llm", "alice"))
+	refused = refusal(t, th.Reserve(ctx, "llm", "alice"))
 	assert.Equal(t, 24*time.Hour, refused.Window.Period, "the hourly window has room, the daily one is full")
 	assert.Equal(t, 24*time.Hour-122*time.Minute, refused.RetryAfter)
 }
@@ -375,7 +385,7 @@ func TestReserveRequest_CountsEveryUnitOrNone(t *testing.T) {
 	require.NoError(t, reserveUnits(th, "read", "alice", 2)) // t+10m
 	c.advance(10 * time.Minute)                              // t+20m
 
-	refused := requireRefused(t, reserveUnits(th, "read", "alice", 2))
+	refused := refusal(t, reserveUnits(th, "read", "alice", 2))
 	assert.False(t, refused.TooLarge)
 	assert.Equal(t, 40*time.Minute, refused.RetryAfter, "both of t+0's must age out to make room for two")
 	assert.Equal(t, 4, countEvents(t, eng, "read"), "the refused pair recorded neither unit")
@@ -402,7 +412,7 @@ func TestReserveRequest_UnitsCountAgainstEveryWindow(t *testing.T) {
 	c.advance(time.Hour)
 	require.NoError(t, reserveUnits(th, "read", "alice", 2)) // t+1h
 
-	refused := requireRefused(t, reserveUnits(th, "read", "alice", 1))
+	refused := refusal(t, reserveUnits(th, "read", "alice", 1))
 	assert.Equal(t, 24*time.Hour, refused.Window.Period, "the hourly window has room for 2 more, the daily none")
 	assert.Equal(t, 23*time.Hour, refused.RetryAfter)
 }
@@ -417,7 +427,7 @@ func TestReserveRequest_RefusesMoreThanAWholeWindow(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	refused := requireRefused(t, reserveUnits(th, "read", "alice", 4))
+	refused := refusal(t, reserveUnits(th, "read", "alice", 4))
 	assert.True(t, refused.TooLarge)
 	assert.Zero(t, refused.RetryAfter)
 	assert.Equal(t, throttle.Window{Limit: 3, Period: time.Hour}, refused.Window)
@@ -448,7 +458,7 @@ func TestReserveRequest_OwnWindowsReplaceTheActions(t *testing.T) {
 	small := []throttle.Window{{Limit: 2, Period: time.Hour}}
 
 	require.NoError(t, th.ReserveRequest(ctx, &throttle.Request{Action: "read", Subject: "alice", Units: 2, Windows: small}))
-	refused := requireRefused(t, th.ReserveRequest(ctx, &throttle.Request{Action: "read", Subject: "alice", Units: 1, Windows: small}))
+	refused := refusal(t, th.ReserveRequest(ctx, &throttle.Request{Action: "read", Subject: "alice", Units: 1, Windows: small}))
 	assert.Equal(t, small[0], refused.Window)
 	require.NoError(t, th.Reserve(ctx, "read", "alice"), "the configured allowance still has room for alice")
 	require.NoError(t, th.ReserveRequest(ctx, &throttle.Request{Action: "read", Subject: "bob", Units: 2, Windows: small}),
@@ -523,7 +533,7 @@ func TestReserve_UsesTheDatabaseClockByDefault(t *testing.T) {
 		`SELECT at FROM global_action_throttle_events WHERE action = 'upload'`).Scan(&at))
 	assert.False(t, at.Before(before) || at.After(after), "recorded %s, outside the database's %s..%s", at, before, after)
 
-	refused := requireRefused(t, th.Reserve(ctx, "upload", "alice"))
+	refused := refusal(t, th.Reserve(ctx, "upload", "alice"))
 	assert.LessOrEqual(t, refused.RetryAfter, time.Hour)
 	assert.Greater(t, refused.RetryAfter, time.Hour-time.Minute)
 }
