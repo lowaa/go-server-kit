@@ -1,10 +1,10 @@
-// Package demo holds the schema used to demonstrate go-db's tenancy model
+// Package demo holds the schema used to demonstrate db's tenancy model
 // end-to-end: a global tenant registry (global_tenants) and reference
 // currency table (global_currencies), plus a tenant-scoped accounts/
 // account_items pair showing the composite (tenant_id, parent_id) foreign
 // key pattern.
 //
-// go-db is a shared library (engine/tenancy/migrations/dbtest); this schema
+// db is a shared library (engine/tenancy/migrations/dbtest); this schema
 // is demo content built on top of it, backing cmd/demo-api and the e2e
 // suite, not something the library packages themselves know about.
 package demo

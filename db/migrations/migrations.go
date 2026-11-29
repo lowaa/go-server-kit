@@ -2,7 +2,7 @@
 // single source of schema truth: no parallel "desired schema" file, no ORM
 // auto-migrate at runtime.
 //
-// This package is schema-agnostic by design -- go-db is a shared library,
+// This package is schema-agnostic by design -- db is a shared library,
 // and the demo schema (internal/demo) is content built on top of it, not
 // something this package should know about. Callers supply their own
 // migration source as an fs.FS rooted directly at their migrations (an

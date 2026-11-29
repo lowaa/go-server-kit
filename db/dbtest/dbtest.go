@@ -53,9 +53,9 @@ type ContainerOptions struct {
 type Options struct {
 	// Container tunes the Postgres container (image, labels, server flags).
 	Container ContainerOptions
-	// MigrateTemplate replaces the default template setup (go-db migrations
-	// plus the go-db app role), for a schema applied by something other than
-	// go-db's migrations. It is given a superuser connection string to the
+	// MigrateTemplate replaces the default template setup (db's migrations
+	// plus db's app role), for a schema applied by something other than
+	// db's migrations. It is given a superuser connection string to the
 	// empty template database and must leave it migrated and, if clones are
 	// to be used as an app role, granted. It also replaces the main
 	// database's setup, so Mode A (WithTenantTx, AppEngine) is unavailable.

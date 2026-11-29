@@ -8,10 +8,12 @@ import (
 )
 
 var (
-	createTableRe    = regexp.MustCompile(`(?is)CREATE TABLE\s+(\w+)\s*\(`)
-	enableRLSRe      = regexp.MustCompile(`(?i)ALTER TABLE\s+(\w+)\s+ENABLE ROW LEVEL SECURITY`)
-	forceRLSRe       = regexp.MustCompile(`(?i)ALTER TABLE\s+(\w+)\s+FORCE ROW LEVEL SECURITY`)
-	createPolicyRe   = regexp.MustCompile(`(?i)CREATE POLICY\s+\S+\s+ON\s+(\w+)`)
+	createTableRe  = regexp.MustCompile(`(?is)CREATE TABLE\s+(\w+)\s*\(`)
+	enableRLSRe    = regexp.MustCompile(`(?i)ALTER TABLE\s+(\w+)\s+ENABLE ROW LEVEL SECURITY`)
+	forceRLSRe     = regexp.MustCompile(`(?i)ALTER TABLE\s+(\w+)\s+FORCE ROW LEVEL SECURITY`)
+	createPolicyRe = regexp.MustCompile(`(?i)CREATE POLICY\s+\S+\s+ON\s+(\w+)`)
+	// go_db_apply_tenant_rls keeps the library's former name on purpose: apps
+	// create it in their own migrations, already applied to their databases.
 	applyTenantRLSRe = regexp.MustCompile(`(?i)go_db_apply_tenant_rls\(\s*'(\w+)'\s*\)`)
 	tenantIDColRe    = regexp.MustCompile(`(?i)^\s*tenant_id\b`)
 

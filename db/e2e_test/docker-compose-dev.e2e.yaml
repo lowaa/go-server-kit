@@ -6,7 +6,7 @@
 #     up --build --abort-on-container-exit --exit-code-from e2e-tests
 #
 # Compose merges multiple -f files into one project, so this only needs to
-# add the new service -- the go-db-network it joins, and demo-api's own
+# add the new service -- the db-network it joins, and demo-api's own
 # config, come from the base file already.
 services:
   e2e-tests:
@@ -23,4 +23,4 @@ services:
     depends_on:
       - demo-api
     networks:
-      - go-db-network
+      - db-network

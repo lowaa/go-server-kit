@@ -45,7 +45,7 @@ type Recorder interface {
 //     check, yet a cross-site form could still sign a victim's browser into
 //     an attacker's account (login CSRF) and watch what they do there.
 //   - A synchronizer token, for writes a session cookie authenticates: an
-//     HMAC of the session's id (go-auth/auth's CSRFTokens), which the page
+//     HMAC of the session's id (auth/auth's CSRFTokens), which the page
 //     reads from a same-origin response and sends back in CSRFHeader.
 //     Another site cannot read that response, so it cannot send the token.
 //     This does not rest on the Origin check, nor on SameSite -- a lax

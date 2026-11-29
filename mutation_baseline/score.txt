@@ -7,9 +7,10 @@
 ./auth/clientip 100.0
 ./auth/email 95.8
 ./auth/login 81.9
+./auth/login/logintest 100.0
 ./auth/ratelimit 87.2
 ./clock 85.7
-./db/cmd/go-db 100.0
+./db/cmd/dbtool 100.0
 ./db/internal/migrationgen 91.7
 ./deidentify 82.4
 ./llmclient 95.3

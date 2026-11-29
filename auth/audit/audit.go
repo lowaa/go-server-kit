@@ -4,7 +4,7 @@
 //
 // Each app names its own events (its action set) and counts them however
 // it counts things: the Counter it passes in owns the metric's name, so an
-// app's dashboards and alert rules stay its own. The actions go-auth's own
+// app's dashboards and alert rules stay its own. The actions auth's own
 // packages record are declared here.
 package audit
 
@@ -20,7 +20,7 @@ import (
 // are written against: add new ones freely, but rename none.
 type Action string
 
-// The actions go-auth records itself. Both are warnings: see Config.
+// The actions auth records itself. Both are warnings: see Config.
 const (
 	// CrossOriginRefused and CSRFRefused are browser writes refused by
 	// authn.BrowserGuard.
@@ -28,7 +28,7 @@ const (
 	CSRFRefused        Action = "csrf_refused"
 )
 
-// CoreActions is every action go-auth records itself, for an app to
+// CoreActions is every action auth records itself, for an app to
 // include in the set it pre-creates series for.
 func CoreActions() []Action {
 	return []Action{CrossOriginRefused, CSRFRefused}
@@ -51,7 +51,7 @@ type Config struct {
 	Counter Counter
 	// Warnings are the app's actions logged at warn rather than info: each
 	// one means something is wrong, not just that something happened.
-	// go-auth's own refusals (CoreActions) are always warnings.
+	// auth's own refusals (CoreActions) are always warnings.
 	Warnings []Action
 }
 

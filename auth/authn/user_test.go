@@ -55,7 +55,7 @@ func verify(_ context.Context, token string) (*authn.User, error) {
 	return nil, errors.New("bad token")
 }
 
-// csrfOf stands in for go-auth's CSRFTokens: a token per session id, and
+// csrfOf stands in for auth's CSRFTokens: a token per session id, and
 // none for a session without one.
 func csrfOf(sessionID string) string { return "csrf-of-" + sessionID }
 

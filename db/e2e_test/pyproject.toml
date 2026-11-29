@@ -1,7 +1,7 @@
 [project]
-name = "go-db-e2e-tests"
+name = "db-e2e-tests"
 version = "0.1.0"
-description = "Playwright e2e tests driving go-db's demo-api over real HTTP, proving tenant isolation end-to-end"
+description = "Playwright e2e tests driving db's demo-api over real HTTP, proving tenant isolation end-to-end"
 requires-python = ">=3.12"
 dependencies = [
     "playwright>=1.48,<2",

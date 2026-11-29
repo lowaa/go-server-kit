@@ -11,6 +11,9 @@ import (
 // csrfKeyInfo is the HKDF label the CSRF key is derived under. Distinct from
 // every other label keyed from the same secret, so a CSRF token is never a
 // valid MAC for anything else.
+// The "go-auth" prefix is the library's former name, kept on purpose: the
+// string feeds key derivation, so changing it would invalidate the tokens
+// of every app already issuing them.
 const csrfKeyInfo = "go-auth/auth: session CSRF token v1"
 
 // NewSessionID returns a fresh random id for an interactive browser session:

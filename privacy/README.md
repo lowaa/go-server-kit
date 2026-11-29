@@ -743,19 +743,18 @@ path; so is a record that gives its tier twice, since no reading of it is
 safe to pick. Spans are rebuilt the same way (`SpanPolicy`): only a failed
 API request's span, with a route template that is one of the API's own.
 
-**Where each tier's records go.** There are no custom stores. Each tier has
-its own **VictoriaLogs instance per environment** (operational, analytics,
-interaction recording), each with its own retention and access. **Metrics**
-(the aggregate counters) go to **VictoriaMetrics**, in the `h` stack, and
-**traces** go to **VictoriaTraces**. **Grafana** dashboards visualise all of
-them. The collector routes records by the `privacy.tier` attribute
-that the browser package adds, so the tier decided in the browser is the same one that
-picks the store.
+**Where each tier's records go** is the app's deployment, not this
+library's. The design assumes each tier gets its own log store per
+environment (operational, analytics, interaction recording), each with its
+own retention and access, and that metrics (the aggregate counters) and
+traces go to stores of their own. The collector routes records by the
+`privacy.tier` attribute that the browser package adds, so the tier decided
+in the browser is the same one that picks the store.
 
-**Frontend stack traces.** Source maps are **private**: generated per build
-tag, hidden (no `sourceMappingURL` comment) and never served. A decoding
-script maps a reported stack back using the map for its build tag.
-There is no Sentry or GlitchTip for now.
+**Frontend stack traces.** The design keeps source maps private: generated
+per build tag, hidden (no `sourceMappingURL` comment) and never served, with
+a decoding script that maps a reported stack back using the map for its
+build tag.
 
 ---
 

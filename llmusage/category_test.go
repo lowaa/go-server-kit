@@ -44,7 +44,7 @@ func TestCategorize(t *testing.T) {
 	same(llmusage.HarnessSlopReview, llmusage.CategoryFileRead, "read_file", "get_diff", "git_show", "git_log", "git_blame")
 	same(llmusage.HarnessSlopReview, llmusage.CategorySearch, "list_dir", "grep")
 	same(llmusage.HarnessSlopReview, llmusage.CategoryOther, "submit_review", "record_finding")
-	same(llmusage.HarnessApp, llmusage.CategoryOther, "search_life_events", "Read", "bash")
+	same(llmusage.HarnessApp, llmusage.CategoryOther, "search_orders", "Read", "bash")
 
 	for _, h := range []llmusage.Harness{llmusage.HarnessClaude, llmusage.HarnessPi, llmusage.HarnessSlopReview} {
 		cases = append(cases,

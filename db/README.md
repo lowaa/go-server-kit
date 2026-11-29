@@ -306,8 +306,8 @@ has no notion of subdirectories, so `migrations.Up`/`Down`/`Version`
 flatten this layout into the form it expects internally
 (`migrations/foldered.go`) — callers don't need to know that detail.
 
-Use `go-db create-migration -f <folder> -n <name> [--tenant-scoped]`
-(`cmd/go-db`) to scaffold a new migration folder with the next sequential
+Use `go run github.com/lowaa/go-server-kit/db/cmd/dbtool create-migration -f <folder> -n <name> [--tenant-scoped]`
+(`cmd/dbtool`) to scaffold a new migration folder with the next sequential
 version number worked out automatically, rather than creating one by hand.
 
 ### Conventions
@@ -467,7 +467,7 @@ production.
 Demo content built on top of it is kept out of the library packages:
 `internal/demo` (the schema: global_tenants/global_currencies/accounts/
 account_items) and `cmd/demo-api` (an HTTP server over that schema), with
-`docker-compose-dev.yaml` to run it. `cmd/go-db` scaffolds migration folders.
+`docker-compose-dev.yaml` to run it. `cmd/dbtool` scaffolds migration folders.
 
 `migrations` is schema-agnostic: `Up`/`Down`/`Version` and
 `LintGlobalTenantInvariants` take the migration source as an `fs.FS`, so the

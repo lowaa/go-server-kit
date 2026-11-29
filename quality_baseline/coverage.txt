@@ -14,7 +14,7 @@
 ./clock 84.7
 ./clock/clocktest 100.0
 ./db/cmd/demo-api 0.0
-./db/cmd/go-db 77.4
+./db/cmd/dbtool 77.4
 ./db/dbtest 75.1
 ./db/engine 95.8
 ./db/internal/dbtestutil 82.1

@@ -13,20 +13,20 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      - POSTGRES_USER=${POSTGRES_USER:-go_db}
+      - POSTGRES_USER=${POSTGRES_USER:-demo}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?required env var missing}
-      - POSTGRES_DB=${POSTGRES_DB:-go_db}
+      - POSTGRES_DB=${POSTGRES_DB:-demo}
     volumes:
-      - go-db-postgres:/var/lib/postgresql/data
+      - db-postgres:/var/lib/postgresql/data
     ports:
       - "5432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-go_db}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-demo}"]
       interval: 5s
       timeout: 5s
       retries: 5
     networks:
-      - go-db-network
+      - db-network
 
   demo-api:
     build:
@@ -34,7 +34,7 @@ services:
       context: ..
       dockerfile: db/Dockerfile
     environment:
-      - DATABASE_URL=postgres://${POSTGRES_USER:-go_db}:${POSTGRES_PASSWORD:?required env var missing}@postgres:5432/${POSTGRES_DB:-go_db}?sslmode=disable
+      - DATABASE_URL=postgres://${POSTGRES_USER:-demo}:${POSTGRES_PASSWORD:?required env var missing}@postgres:5432/${POSTGRES_DB:-demo}?sslmode=disable
       - DEMO_API_DB_PASSWORD=${DEMO_API_DB_PASSWORD:-demo_api_password}
       - LISTEN_ADDR=:8080
     ports:
@@ -43,10 +43,10 @@ services:
       postgres:
         condition: service_healthy
     networks:
-      - go-db-network
+      - db-network
 
 networks:
-  go-db-network:
+  db-network:
 
 volumes:
-  go-db-postgres:
+  db-postgres:

@@ -81,7 +81,7 @@ func TestTheAppsWarningsAndGoAuthsOwnAreWarnings(t *testing.T) {
 	} {
 		assert.Equal(t, want, record(t, cfg(), action)["level"], action)
 	}
-	// With no warnings of the app's own, go-auth's still are.
+	// With no warnings of the app's own, auth's still are.
 	assert.Equal(t, "WARN", record(t, &audit.Config{}, audit.CSRFRefused)["level"])
 	assert.Equal(t, "INFO", record(t, &audit.Config{}, tokenReuse)["level"])
 }

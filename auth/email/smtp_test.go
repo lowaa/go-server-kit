@@ -152,15 +152,13 @@ func TestSMTPRefusesAnAddressWithALineBreak(t *testing.T) {
 	assert.Empty(t, commands, "refused before connecting")
 }
 
-// silentSMTP accepts one connection and never greets on it. accepted is
-// closed once the connection is held, and the connection is released when
-// the test ends.
-func silentSMTP(t *testing.T) (host, port string, accepted <-chan struct{}) {
+// silentSMTP accepts one connection and never greets on it. The connection
+// is released when the test ends.
+func silentSMTP(t *testing.T) (host, port string) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	release := make(chan struct{})
-	acc := make(chan struct{})
 	t.Cleanup(func() {
 		close(release)
 		_ = ln.Close()
@@ -171,11 +169,10 @@ func silentSMTP(t *testing.T) (host, port string, accepted <-chan struct{}) {
 			return
 		}
 		defer func() { _ = conn.Close() }()
-		close(acc)
 		<-release
 	}()
 	host, port, _ = net.SplitHostPort(ln.Addr().String())
-	return host, port, acc
+	return host, port
 }
 
 // A mail server that can't be reached is an error, not a silent drop.
@@ -191,7 +188,7 @@ func TestSMTPReportsAServerItCannotReach(t *testing.T) {
 
 // A server that stops answering costs the caller's deadline, not forever.
 func TestSMTPHonoursTheContextDeadline(t *testing.T) {
-	host, port, _ := silentSMTP(t)
+	host, port := silentSMTP(t)
 	c, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
@@ -242,13 +239,20 @@ func TestSMTPCancellingTheContextEndsTheConversation(t *testing.T) {
 	go func() {
 		result <- NewSMTPSender(host, port, "", "", "noreply@example.com").Send(c, "user@example.com", "Hi", "body")
 	}()
-	<-underway
+	// Guards against hanging forever, if Send fails before the server sees a
+	// command or ignores the cancellation; the test never waits on them when
+	// the code is right.
+	select {
+	case <-underway:
+	case err := <-result:
+		t.Fatalf("Send returned before the conversation was under way: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the server never received a command")
+	}
 	cancel()
 	select {
 	case err := <-result:
 		require.Error(t, err)
-	// Only a guard against hanging forever if the cancellation is ignored;
-	// the test never waits on it when the code is right.
 	case <-time.After(10 * time.Second):
 		t.Fatal("Send kept waiting on a cancelled context")
 	}

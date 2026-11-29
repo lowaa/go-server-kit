@@ -125,6 +125,9 @@ const loginStateVersion = "v1"
 // a service hands in a secret it may use for other things (such as its
 // JWT signing secret), and the key derived under this label is useless for
 // any of them, as theirs is for this.
+// The "go-auth" prefix is the library's former name, kept on purpose: the
+// string feeds key derivation, so changing it would invalidate login states
+// already issued.
 const loginStateKeyInfo = "go-auth/login: login state MAC v1"
 
 // LoginStateCodec seals login states into state cookies and opens them

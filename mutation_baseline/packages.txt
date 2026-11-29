@@ -6,6 +6,7 @@
 # Left out:
 # - Packages whose tests start Postgres (most of db, settings/pgstore,
 #   throttle, much of privacy), which a run per mutant makes too slow.
+# - ./clock/clocktest: gremlins finds nothing in it to mutate.
 # - ./privacy/otellog, at 64.0, under the floor for a new package: it needs
 #   stronger tests before it can join.
 # - ./llmusage/cmd/genprices: gremlins reports all its mutants as survivors,
@@ -20,13 +21,14 @@
 ./llmusage/llmusagetest
 ./llmusage/pricing
 ./db/internal/migrationgen
-./db/cmd/go-db
+./db/cmd/dbtool
 ./auth/audit
 ./auth/auth
 ./auth/authn
 ./auth/clientip
 ./auth/email
 ./auth/login
+./auth/login/logintest
 ./auth/ratelimit
 ./deidentify
 ./settings

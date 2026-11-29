@@ -1,8 +1,8 @@
-// Package migrationgen scaffolds new go-db-style migration files --
+// Package migrationgen scaffolds new db-style migration files --
 // "<version>_<name>.sql", carrying both directions via goose's "-- +goose
 // Up"/"-- +goose Down" annotations (see the migrations package doc for the
 // layout) -- assigning the next sequential version number by scanning the
-// target directory. It backs cmd/go-db's create-migration subcommand; the
+// target directory. It backs cmd/dbtool's create-migration subcommand; the
 // CLI wiring lives there, this package is just the reusable, testable
 // logic.
 package migrationgen

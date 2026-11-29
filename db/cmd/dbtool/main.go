@@ -1,4 +1,4 @@
-// Command go-db is go-db's own CLI for developer-facing tasks that don't
+// Command dbtool is db's own CLI for developer-facing tasks that don't
 // belong inside the library itself -- currently just scaffolding new
 // migration folders (see internal/migrationgen), with room to grow more
 // subcommands later.
@@ -22,7 +22,7 @@ func main() {
 func run(args []string) error {
 	if len(args) == 0 {
 		printUsage()
-		return fmt.Errorf("go-db: no command given")
+		return fmt.Errorf("dbtool: no command given")
 	}
 
 	switch cmd := args[0]; cmd {
@@ -33,12 +33,12 @@ func run(args []string) error {
 		return nil
 	default:
 		printUsage()
-		return fmt.Errorf("go-db: unknown command %q", cmd)
+		return fmt.Errorf("dbtool: unknown command %q", cmd)
 	}
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, "usage: go-db <command> [flags]")
+	fmt.Fprintln(os.Stderr, "usage: dbtool <command> [flags]")
 	fmt.Fprintln(os.Stderr, "commands:")
 	fmt.Fprintln(os.Stderr, "  create-migration -f <folder> -n <name> [--tenant-scoped]")
 	fmt.Fprintln(os.Stderr, "      scaffold a new migration file under <folder>, with the next")
