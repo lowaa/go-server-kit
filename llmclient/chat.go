@@ -121,9 +121,16 @@ func (r *ChatRequest) Validate() error {
 	if len(r.Messages) == 0 {
 		return errors.New("llmclient: chat request has no messages")
 	}
+	if err := validateTools(r.Tools); err != nil {
+		return err
+	}
+	return validateMessages(r.Messages)
+}
+
+func validateTools(tools []Tool) error {
 	names := map[string]bool{}
-	for i := range r.Tools {
-		t := &r.Tools[i]
+	for i := range tools {
+		t := &tools[i]
 		if !toolNameRe.MatchString(t.Name) {
 			return fmt.Errorf("llmclient: tool %d: name must be 1-64 letters, digits, '_' or '-'", i)
 		}
@@ -135,55 +142,80 @@ func (r *ChatRequest) Validate() error {
 			return fmt.Errorf("llmclient: tool %q: parameters must be a JSON Schema object", t.Name)
 		}
 	}
-	called := map[string]bool{}
+	return nil
+}
+
+// callLedger follows the tool calls through a conversation.
+type callLedger struct {
+	called map[string]bool
 	// pending is the calls of the last assistant message not yet answered:
 	// providers want every call answered, once, before the next message.
-	pending := map[string]bool{}
-	for i := range r.Messages {
-		m := &r.Messages[i]
-		if m.Role != RoleTool && len(pending) > 0 {
-			return fmt.Errorf("llmclient: message %d: the assistant's tool calls are not all answered", i)
-		}
-		switch m.Role {
-		case RoleUser:
-			if len(m.ToolCalls) > 0 || m.ToolCallID != "" {
-				return fmt.Errorf("llmclient: message %d: a user message has no tool calls", i)
-			}
-		case RoleAssistant:
-			if m.ToolCallID != "" {
-				return fmt.Errorf("llmclient: message %d: only a tool message answers a tool call", i)
-			}
-			if m.Content == "" && len(m.ToolCalls) == 0 {
-				return fmt.Errorf("llmclient: message %d: an assistant message needs text or tool calls", i)
-			}
-			for j := range m.ToolCalls {
-				c := &m.ToolCalls[j]
-				if c.ID == "" || !toolNameRe.MatchString(c.Name) {
-					return fmt.Errorf("llmclient: message %d: tool call %d needs an id and a valid tool name", i, j)
-				}
-				if called[c.ID] {
-					return fmt.Errorf("llmclient: message %d: tool call id used twice", i)
-				}
-				called[c.ID] = true
-				pending[c.ID] = true
-				if !isJSONObject(c.Arguments) {
-					return fmt.Errorf("llmclient: message %d: tool call %d: %w", i, j, errBadToolArguments)
-				}
-			}
-		case RoleTool:
-			if !pending[m.ToolCallID] {
-				return fmt.Errorf("llmclient: message %d: tool result answers no outstanding tool call", i)
-			}
-			delete(pending, m.ToolCallID)
-			if len(m.ToolCalls) > 0 {
-				return fmt.Errorf("llmclient: message %d: a tool message has no tool calls", i)
-			}
-		default:
-			return fmt.Errorf("llmclient: message %d: unknown role %q", i, m.Role)
+	pending map[string]bool
+}
+
+func validateMessages(msgs []Message) error {
+	l := &callLedger{called: map[string]bool{}, pending: map[string]bool{}}
+	for i := range msgs {
+		if err := l.check(i, &msgs[i]); err != nil {
+			return err
 		}
 	}
-	if len(pending) > 0 {
+	if len(l.pending) > 0 {
 		return errors.New("llmclient: the assistant's tool calls are not all answered")
+	}
+	return nil
+}
+
+func (l *callLedger) check(i int, m *Message) error {
+	if m.Role != RoleTool && len(l.pending) > 0 {
+		return fmt.Errorf("llmclient: message %d: the assistant's tool calls are not all answered", i)
+	}
+	switch m.Role {
+	case RoleUser:
+		if len(m.ToolCalls) > 0 || m.ToolCallID != "" {
+			return fmt.Errorf("llmclient: message %d: a user message has no tool calls", i)
+		}
+		return nil
+	case RoleAssistant:
+		return l.checkAssistant(i, m)
+	case RoleTool:
+		return l.checkToolResult(i, m)
+	default:
+		return fmt.Errorf("llmclient: message %d: unknown role %q", i, m.Role)
+	}
+}
+
+func (l *callLedger) checkAssistant(i int, m *Message) error {
+	if m.ToolCallID != "" {
+		return fmt.Errorf("llmclient: message %d: only a tool message answers a tool call", i)
+	}
+	if m.Content == "" && len(m.ToolCalls) == 0 {
+		return fmt.Errorf("llmclient: message %d: an assistant message needs text or tool calls", i)
+	}
+	for j := range m.ToolCalls {
+		c := &m.ToolCalls[j]
+		if c.ID == "" || !toolNameRe.MatchString(c.Name) {
+			return fmt.Errorf("llmclient: message %d: tool call %d needs an id and a valid tool name", i, j)
+		}
+		if l.called[c.ID] {
+			return fmt.Errorf("llmclient: message %d: tool call id used twice", i)
+		}
+		l.called[c.ID] = true
+		l.pending[c.ID] = true
+		if !isJSONObject(c.Arguments) {
+			return fmt.Errorf("llmclient: message %d: tool call %d: %w", i, j, errBadToolArguments)
+		}
+	}
+	return nil
+}
+
+func (l *callLedger) checkToolResult(i int, m *Message) error {
+	if !l.pending[m.ToolCallID] {
+		return fmt.Errorf("llmclient: message %d: tool result answers no outstanding tool call", i)
+	}
+	delete(l.pending, m.ToolCallID)
+	if len(m.ToolCalls) > 0 {
+		return fmt.Errorf("llmclient: message %d: a tool message has no tool calls", i)
 	}
 	return nil
 }

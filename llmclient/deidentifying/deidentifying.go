@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 
@@ -335,38 +336,43 @@ func readSchema(schema json.RawMessage) (*schemaSlots, error) {
 func (sc *schemaSlots) collect(v any) {
 	switch node := v.(type) {
 	case map[string]any:
-		keys := make([]string, 0, len(node))
-		for k := range node {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		for _, k := range keys {
-			switch c := node[k].(type) {
-			case []any:
-				if k == "enum" {
-					if slices.ContainsFunc(c, func(m any) bool { _, ok := m.(string); return ok }) {
-						sc.enums = append(sc.enums, node)
-					}
-					for i, m := range c {
-						if _, ok := m.(string); ok {
-							sc.slots = append(sc.slots, schemaSlot{node: node, key: k, index: i})
-						}
-					}
-					continue
-				}
-			case string:
-				if k == "const" {
-					sc.slots = append(sc.slots, schemaSlot{node: node, key: k, index: -1})
-					continue
-				}
+		for _, k := range slices.Sorted(maps.Keys(node)) {
+			if !sc.collectSlots(node, k) {
+				sc.collect(node[k])
 			}
-			sc.collect(node[k])
 		}
 	case []any:
 		for _, child := range node {
 			sc.collect(child)
 		}
 	}
+}
+
+// collectSlots adds node[k] if it is an enum's members or a const string,
+// and reports whether it was: a slot is a value, not more schema to search.
+func (sc *schemaSlots) collectSlots(node map[string]any, k string) bool {
+	switch c := node[k].(type) {
+	case []any:
+		if k != "enum" {
+			return false
+		}
+		if slices.ContainsFunc(c, func(m any) bool { _, ok := m.(string); return ok }) {
+			sc.enums = append(sc.enums, node)
+		}
+		for i, m := range c {
+			if _, ok := m.(string); ok {
+				sc.slots = append(sc.slots, schemaSlot{node: node, key: k, index: i})
+			}
+		}
+		return true
+	case string:
+		if k != "const" {
+			return false
+		}
+		sc.slots = append(sc.slots, schemaSlot{node: node, key: k, index: -1})
+		return true
+	}
+	return false
 }
 
 func (sc *schemaSlots) strings() []string {

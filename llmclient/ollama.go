@@ -97,40 +97,9 @@ func (c *OllamaCompleter) Chat(ctx context.Context, in *ChatRequest) (*ChatRespo
 	if err != nil {
 		return nil, err
 	}
-	stream := false
-	req := &api.ChatRequest{
-		Model:    c.model,
-		Messages: []api.Message{{Role: "system", Content: system}},
-		Stream:   &stream,
-	}
-	// Ollama names the tool a result is from, not the call.
-	toolNames := map[string]string{}
-	for i := range in.Messages {
-		m := &in.Messages[i]
-		out := api.Message{Role: string(m.Role), Content: m.Content}
-		for j := range m.ToolCalls {
-			call := &m.ToolCalls[j]
-			toolNames[call.ID] = call.Name
-			args := api.NewToolCallFunctionArguments()
-			if err := json.Unmarshal(call.Arguments, &args); err != nil {
-				return nil, errBadToolArguments
-			}
-			out.ToolCalls = append(out.ToolCalls, api.ToolCall{ID: call.ID,
-				Function: api.ToolCallFunction{Index: j, Name: call.Name, Arguments: args}})
-		}
-		if m.Role == RoleTool {
-			out.ToolCallID = m.ToolCallID
-			out.ToolName = toolNames[m.ToolCallID]
-		}
-		req.Messages = append(req.Messages, out)
-	}
-	for i := range in.Tools {
-		t := &in.Tools[i]
-		fn := api.ToolFunction{Name: t.Name, Description: t.Description}
-		if err := json.Unmarshal(t.Parameters, &fn.Parameters); err != nil {
-			return nil, fmt.Errorf("llmclient: tool %q: parameters are not a schema ollama reads: %w", t.Name, err)
-		}
-		req.Tools = append(req.Tools, api.Tool{Type: "function", Function: fn})
+	req, err := c.chatRequest(in, system)
+	if err != nil {
+		return nil, err
 	}
 
 	var final api.ChatResponse
@@ -175,6 +144,55 @@ func (c *OllamaCompleter) Chat(ctx context.Context, in *ChatRequest) (*ChatRespo
 		Usage: Usage{PromptTokens: final.PromptEvalCount, CompletionTokens: final.EvalCount,
 			TotalTokens: final.PromptEvalCount + final.EvalCount},
 	}, nil
+}
+
+// chatRequest is in as Ollama's request, with system as its first message.
+func (c *OllamaCompleter) chatRequest(in *ChatRequest, system string) (*api.ChatRequest, error) {
+	stream := false
+	req := &api.ChatRequest{
+		Model:    c.model,
+		Messages: []api.Message{{Role: "system", Content: system}},
+		Stream:   &stream,
+	}
+	// Ollama names the tool a result is from, not the call.
+	toolNames := map[string]string{}
+	for i := range in.Messages {
+		out, err := toOllamaMessage(&in.Messages[i], toolNames)
+		if err != nil {
+			return nil, err
+		}
+		req.Messages = append(req.Messages, out)
+	}
+	for i := range in.Tools {
+		t := &in.Tools[i]
+		fn := api.ToolFunction{Name: t.Name, Description: t.Description}
+		if err := json.Unmarshal(t.Parameters, &fn.Parameters); err != nil {
+			return nil, fmt.Errorf("llmclient: tool %q: parameters are not a schema ollama reads: %w", t.Name, err)
+		}
+		req.Tools = append(req.Tools, api.Tool{Type: "function", Function: fn})
+	}
+	return req, nil
+}
+
+// toOllamaMessage is m as Ollama's message. toolNames maps the call ids seen
+// so far to their tools' names; m's calls are added to it.
+func toOllamaMessage(m *Message, toolNames map[string]string) (api.Message, error) {
+	out := api.Message{Role: string(m.Role), Content: m.Content}
+	for j := range m.ToolCalls {
+		call := &m.ToolCalls[j]
+		toolNames[call.ID] = call.Name
+		args := api.NewToolCallFunctionArguments()
+		if err := json.Unmarshal(call.Arguments, &args); err != nil {
+			return api.Message{}, errBadToolArguments
+		}
+		out.ToolCalls = append(out.ToolCalls, api.ToolCall{ID: call.ID,
+			Function: api.ToolCallFunction{Index: j, Name: call.Name, Arguments: args}})
+	}
+	if m.Role == RoleTool {
+		out.ToolCallID = m.ToolCallID
+		out.ToolName = toolNames[m.ToolCallID]
+	}
+	return out, nil
 }
 
 // generateError is err from Generate, as an error that holds none of the

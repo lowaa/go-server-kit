@@ -242,7 +242,14 @@ func TestChatRequest_Validate(t *testing.T) {
 		"message between call and result": {func(r *ChatRequest) {
 			r.Messages = []Message{r.Messages[0], r.Messages[1], r.Messages[0], r.Messages[2]}
 		}, "not all answered"},
-		"user with tool calls": {func(r *ChatRequest) { r.Messages[0].ToolCalls = r.Messages[1].ToolCalls }, "user message has no tool calls"},
+		"user with tool calls":       {func(r *ChatRequest) { r.Messages[0].ToolCalls = r.Messages[1].ToolCalls }, "user message has no tool calls"},
+		"user answering a call":      {func(r *ChatRequest) { r.Messages[0].ToolCallID = "call_1" }, "user message has no tool calls"},
+		"assistant answering a call": {func(r *ChatRequest) { r.Messages[1].ToolCallID = "call_1" }, "only a tool message answers"},
+		"call with a bad name":       {func(r *ChatRequest) { r.Messages[1].ToolCalls[0].Name = "get weather" }, "valid tool name"},
+		"call id used twice": {func(r *ChatRequest) {
+			r.Messages = append(r.Messages, r.Messages[1], r.Messages[2])
+		}, "tool call id used twice"},
+		"tool result with tool calls": {func(r *ChatRequest) { r.Messages[2].ToolCalls = r.Messages[1].ToolCalls }, "a tool message has no tool calls"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			req := chatRequest()
