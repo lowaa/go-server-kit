@@ -45,23 +45,33 @@ var (
 	validHarnesses    = map[Harness]bool{HarnessClaude: true, HarnessPi: true, HarnessReview: true, HarnessApp: true}
 
 	// legacyHarnesses are the names reviewers reported under before
-	// "review". A client still sending one is counted as review rather than
-	// refused, so its usage isn't lost while it catches up.
+	// "review". See Canonical.
 	legacyHarnesses = map[Harness]Harness{"slop-review": HarnessReview, "self-review": HarnessReview}
 )
 
-// UnmarshalJSON reads a harness, mapping a legacy reviewer name to
-// HarnessReview, so a report from a client not yet updated is accepted and
-// lands under the one label.
+// Canonical maps a harness name reviewers reported under before "review"
+// (slop-review, self-review) to HarnessReview, and returns any other name as
+// it is. Decoding a Record applies it, so a client not yet updated is counted
+// rather than refused; an app applies it too wherever it holds a harness of
+// its own, such as a report-level field or a column of stored totals.
+func (h Harness) Canonical() Harness {
+	if current, ok := legacyHarnesses[h]; ok {
+		return current
+	}
+	return h
+}
+
+// UnmarshalJSON reads a harness through Canonical. A null leaves the value as
+// it was, as for any other JSON field.
 func (h *Harness) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		return nil
+	}
 	var s string
 	if err := json.Unmarshal(data, &s); err != nil {
-		return err
+		return fmt.Errorf("llmusage: harness: %w", err)
 	}
-	*h = Harness(s)
-	if current, ok := legacyHarnesses[*h]; ok {
-		*h = current
-	}
+	*h = Harness(s).Canonical()
 	return nil
 }
 

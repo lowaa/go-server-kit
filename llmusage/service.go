@@ -128,6 +128,10 @@ func (s *Service) deltas(key TranscriptKey, previous, stored []Record) []*Record
 		// not as a shrink that drops the whole delta.
 		p := previous[i].Clone()
 		s.pricer.Estimate(p)
+		// A store reads its rows back without JSON, so totals stored under a
+		// legacy harness name are mapped here; otherwise the next report,
+		// keyed review, would find no earlier totals and count them again.
+		p.Harness = p.Harness.Canonical()
 		before[p.Key()] = p
 	}
 	var out []*Record

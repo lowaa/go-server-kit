@@ -24,8 +24,8 @@ built here, with the same names and labels.
 | `cmd/genprices` | Regenerates `pricing/prices_gen.go` |
 
 `Record.Harness` says what ran the model: `claude`, `pi`, `review` (a code
-reviewer's agent loop; a report naming the older `slop-review` or
-`self-review` is read as `review`), or
+reviewer's agent loop; see *Upgrading to v0.2.0* below for the older
+`slop-review` and `self-review`), or
 `app` -- an app's own server calling a model for one of its features,
 which maps no tool names, so its tools are all
 `other`.
@@ -207,3 +207,24 @@ alias for it.
 ## Tests
 
 This library's tests are plain Go and need no Docker: `go test ./llmusage/...` from the repo root. The repo's `./test.sh` runs them with everything else, including lint. [`CONTRIBUTING.md`](../CONTRIBUTING.md) has the rest.
+
+## Upgrading to v0.2.0
+
+The reviewer harness is `review`, which was `slop-review` (`HarnessSlopReview`)
+and before that `self-review`.
+
+- **Go code:** use `HarnessReview`. `HarnessSlopReview` is gone, so the
+  compiler finds every use.
+- **Reports from clients not yet updated** keep working. Decoding a `Record`
+  maps either old name to `review`, so the report is counted under `review`
+  rather than refused.
+- **Your own harness fields** need the same mapping: pass a report-level
+  harness, or any other harness you hold, through `Harness.Canonical()` before
+  comparing it with a record's.
+- **Stored totals:** the service maps the totals your `Store` returns, so the
+  first report after the upgrade counts only what's new. Your stored history
+  still holds the old names, though. Migrate those rows to `review` in your own
+  migration, so the old and new rows join up.
+- **Metrics:** the `harness` label is `review` from now on. Dashboards and
+  alerts that filter on `slop-review` or `self-review` need updating; earlier
+  series keep their old label.
