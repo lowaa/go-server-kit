@@ -1,4 +1,4 @@
-# go-auth
+# auth
 
 Authentication building blocks for Go services, each behind a small application-specific API. No package depends on a database; the one that touches SQL (`login`) takes a pgx-shaped `Querier`.
 
@@ -20,4 +20,4 @@ Test helpers live in `audit/audittest`, `authn/authntest` and `login/logintest`.
 
 ## Tests
 
-`./test.sh` runs lint and the tests. The tests are plain Go and need no database or Docker; the lint needs Docker for shellcheck. [`CONTRIBUTING.md`](../CONTRIBUTING.md) has the rest.
+This library's tests are plain Go and need no database or Docker: `go test ./auth/...` from the repo root. The repo's `./test.sh` runs them with everything else, including lint. [`CONTRIBUTING.md`](../CONTRIBUTING.md) has the rest.

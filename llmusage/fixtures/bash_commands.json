@@ -1,5 +1,5 @@
 {
-  "description": "Shared test cases for the client-side extractors that turn a bash command line into the `command` values of an LLM usage record (go-llm-usage). Each client's extractor (Python, TypeScript) and go-llm-usage's own tests read this file, so they agree. `expected` lists one command per program run, in order, duplicates kept.",
+  "description": "Shared test cases for the client-side extractors that turn a bash command line into the `command` values of an LLM usage record (llmusage). Each client's extractor (Python, TypeScript) and llmusage's own tests read this file, so they agree. `expected` lists one command per program run, in order, duplicates kept.",
   "rules": [
     "Split the line into simple commands on unquoted `&&`, `||`, `;`, `|`, `&` and newlines, and on the case clause terminators `;;`, `;&` and `;;&`. `&` inside a redirection (`2>&1`, `&>`, `>&`) does not split.",
     "Quotes group words and hide separators: what's inside quotes is never a separate command. That includes ANSI-C quotes (`$'...'`), in which a backslash escapes the next character. Command substitutions (`$(...)`, backticks) are not counted; quotes and backticks inside one hide its parentheses.",

@@ -87,7 +87,9 @@ func TestRecoverPanicSitesAloneLogsRouteNotPath(t *testing.T) {
 		func(http.ResponseWriter, *http.Request) { panic("x") })
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/things/777", nil))
 	assert.Contains(t, buf.String(), `route="GET /things/{id}"`)
-	assert.NotContains(t, buf.String(), "777")
+	// The whole path, not just its ID: the line also carries a random stack
+	// id and a source file path, either of which may contain the digits.
+	assert.NotContains(t, buf.String(), "/things/777")
 }
 
 func TestRecoverRepanicsErrAbortHandler(t *testing.T) {

@@ -1,4 +1,4 @@
-# go-db
+# db
 
 A Go + PostgreSQL data layer with first-class multi-tenancy: a database
 engine abstraction, row-level-security tenant scoping, schema-agnostic
@@ -499,13 +499,13 @@ EnsureRole`) rather than through the role migrations themselves run as.
 
 ## Running it
 
-- `./test.sh` runs lint, vet and the Go tests, then the e2e suite below
-  (`goquality.env` wires it in). See [`CONTRIBUTING.md`](../CONTRIBUTING.md).
-- `POSTGRES_PASSWORD=devpassword docker compose -f docker-compose-dev.yaml up --build`
+- The repo's `./test.sh` runs lint, vet and the Go tests, then the e2e suite
+  below (the repo's `goquality.env` wires it in). See [`CONTRIBUTING.md`](../CONTRIBUTING.md).
+- From `db/`, `POSTGRES_PASSWORD=devpassword docker compose -f docker-compose-dev.yaml up --build`
   starts Postgres and the demo API on `localhost:8080`, to try tenant isolation
   by hand.
 - `e2e_test/` is a Python (uv, pytest, Playwright's API request context, no
   browser) suite that drives the demo API over HTTP. `e2e_test/test.sh` builds
   the compose stack plus the suite's container, runs it, and tears the stack
   down, exiting with pytest's status. It needs only Docker, so it runs in CI.
-  Run it alone with `bash e2e_test/test.sh`.
+  Run it alone with `bash db/e2e_test/test.sh` from the repo root.
