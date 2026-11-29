@@ -1,0 +1,10 @@
+**
+
+!go.mod
+!go.sum
+!db/cmd/demo-api
+!db/engine
+!db/tenancy
+!db/migrations
+!db/internal/demo
+**/*_test.go

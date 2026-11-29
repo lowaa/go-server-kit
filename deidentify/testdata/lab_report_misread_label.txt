@@ -1,0 +1,10 @@
+Example Diagnostics
+Pathology Report
+Patlent Name
+FAKENAME , Testina V
+D.O.B 0 1/0 1/1950   Sex F
+UR 0012345      Accession No. 00-123456
+Test Name
+LIPID STUDIES
+Cholesterol       5.2 mmol/L      (3.9-5.5)
+HDL Cholesterol   1.6 mmol/L      (1.0-2.2)

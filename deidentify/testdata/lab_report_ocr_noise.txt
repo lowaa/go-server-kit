@@ -1,0 +1,11 @@
+Acme Pathology Lab
+Patient Name
+SMITH , John Q
+D.O.B 1 2/1 1/1971   Sex M
+MRN  A1234567
+Accession No. 77-120044
+lHI 8003 6000 0000 0007
+Full Blood Count
+White cell count 5.9 10^9/L
+Haemoglobin 151 g/L
+Platelets 298 10^9/L

@@ -1,0 +1,40 @@
+# The packages mutation.sh mutates by default, one package directory a line,
+# relative to the module root (./db/engine). Not a pattern: ./db/... isn't
+# one. Add a package here with its first tests, then run
+# `./mutation.sh --rebaseline --packages=<it>` to start its ratchet.
+#
+# Left out:
+# - Packages whose tests start Postgres (most of db, settings/pgstore,
+#   throttle, much of privacy), which a run per mutant makes too slow.
+# - ./clock/clocktest: gremlins finds nothing in it to mutate.
+# - ./privacy/otellog, at 64.0, under the floor for a new package: it needs
+#   stronger tests before it can join.
+# - ./llmusage/cmd/genprices: gremlins reports all its mutants as survivors,
+#   although mutating its error checks by hand fails the tests, so its score
+#   would ratchet nothing.
+./clock
+./web/httpx
+./web/middleware
+./web/server
+./llmusage
+./llmusage/internal/pricegen
+./llmusage/llmusagetest
+./llmusage/pricing
+./db/internal/migrationgen
+./db/cmd/dbtool
+./auth/audit
+./auth/auth
+./auth/authn
+./auth/clientip
+./auth/email
+./auth/login
+./auth/login/logintest
+./auth/ratelimit
+./deidentify
+./settings
+./llmclient
+./llmclient/deidentifying
+./privacy/inventory
+./privacy/telemetry
+./privacy/logpolicy
+./privacy/otelproxy
