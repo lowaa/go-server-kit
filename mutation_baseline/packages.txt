@@ -4,8 +4,10 @@
 # `./mutation.sh --rebaseline --packages=<it>` to start its ratchet.
 #
 # Left out:
-# - db's packages whose tests start Postgres, which a run per mutant makes
-#   too slow.
+# - Packages whose tests start Postgres (most of db, settings/pgstore,
+#   throttle, much of privacy), which a run per mutant makes too slow.
+# - ./privacy/otellog, at 64.0, under the floor for a new package: it needs
+#   stronger tests before it can join.
 # - ./llmusage/cmd/genprices: gremlins reports all its mutants as survivors,
 #   although mutating its error checks by hand fails the tests, so its score
 #   would ratchet nothing.
@@ -27,3 +29,10 @@
 ./auth/login
 ./auth/ratelimit
 ./deidentify
+./settings
+./llmclient
+./llmclient/deidentifying
+./privacy/inventory
+./privacy/telemetry
+./privacy/logpolicy
+./privacy/otelproxy

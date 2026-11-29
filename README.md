@@ -14,5 +14,9 @@ go get github.com/lowaa/go-server-kit
 | [`clock/`](clock/README.md) | An injectable clock, with fakes, so time-dependent code is tested without waiting. |
 | [`llmusage/`](llmusage/README.md) | LLM usage tracking: cost, requests, tokens and the kind of work, exported as the same Prometheus metrics in every app. |
 | [`deidentify/`](deidentify/README.md) | Replaces personal identifiers in text with typed tokens before it goes to a model, and puts them back in the model's JSON answer. |
+| [`settings/`](settings/README.md) | Typed settings kept as an append-only log in Postgres, with defaults and a change history; built on `db`. |
+| [`throttle/`](throttle/README.md) | Per-subject allowances (spending limits) counted in Postgres, so every replica shares one; built on `db`. |
+| [`privacy/`](privacy/README.md) | GDPR/CCPA building blocks: consent, versioned legal documents, telemetry tiers, data subject requests, retention and a data inventory; built on `auth` and `db`. |
+| [`llmclient/`](llmclient/README.md) | Asks an LLM (OpenRouter or Ollama) for schema-constrained JSON and runs tool-calling turns behind a provider-neutral interface, with a wrapper that de-identifies every request through `deidentify`. |
 
 Each directory's README covers its packages. `CONTRIBUTING.md` covers the tests and checks.
