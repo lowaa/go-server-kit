@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/lowaa/go-server-kit/db/dbtest"
 	"github.com/lowaa/go-server-kit/privacy/inventory/inventorytest"
 )
 
@@ -119,4 +120,34 @@ func writeConfig(t *testing.T, src string) string {
 	path := filepath.Join(t.TempDir(), "config.go")
 	require.NoError(t, os.WriteFile(path, []byte(src), 0o600))
 	return path
+}
+
+func TestTablesFromListsTheMigratedTables(t *testing.T) {
+	names, err := inventorytest.TablesFrom(dbtest.AppEngine())(context.Background())
+	require.NoError(t, err)
+	assert.Contains(t, names, "global_privacy_requests")
+	assert.Contains(t, names, inventorytest.MigrationVersionTable)
+	assert.NotContains(t, names, "pg_class", "only the public schema's tables")
+}
+
+func TestRunReportsEachCheckAsASubtest(t *testing.T) {
+	inventoryYAML, err := os.ReadFile("../testdata/synthetic.yaml")
+	require.NoError(t, err)
+	config := filepath.Join(t.TempDir(), "config.go")
+	require.NoError(t, os.WriteFile(config, []byte(`package config
+type flagSpec struct{ flag, key, def string }
+var flagSpecs = []flagSpec{
+	{"spellco-api-key", "SPELLCO_API_KEY", ""},
+	{"spellco-base-url", "SPELLCO_BASE_URL", ""},
+	{"public-base-url", "PUBLIC_BASE_URL", ""},
+	{"database-url", "DATABASE_URL", ""},
+}`), 0o600))
+
+	inventorytest.Run(t, &inventorytest.Config{
+		Inventory:    inventoryYAML,
+		ConfigSource: config,
+		Tables: func(context.Context) ([]string, error) {
+			return []string{inventorytest.MigrationVersionTable, "users", "notes", "feature_flags"}, nil
+		},
+	})
 }
