@@ -85,6 +85,34 @@ func TestService_DeltaAppliedOnce(t *testing.T) {
 	assert.Equal(t, 7.0, f.requests(), "another transcript counts on its own")
 }
 
+// legacyStore hands back previous totals stored under an old harness name,
+// as an app's own store reads its rows back: without JSON, so without the
+// decoder's mapping.
+type legacyStore struct{ previous []llmusage.Record }
+
+func (s *legacyStore) Upsert(context.Context, llmusage.TranscriptKey, []llmusage.Record) ([]llmusage.Record, error) {
+	return s.previous, nil
+}
+
+// Totals stored under slop-review before the rename meet the next report,
+// keyed review, as the same totals: re-sending them adds nothing.
+func TestService_TotalsStoredUnderALegacyHarnessAreNotCountedTwice(t *testing.T) {
+	stored := opus(3)
+	stored.Harness = "slop-review"
+	f := newService(t, &legacyStore{previous: []llmusage.Record{*stored}}, testPrices)
+
+	again := opus(3)
+	again.Harness = llmusage.HarnessReview
+	f.ingest(t, "t1", again)
+	assert.Equal(t, 0.0, f.requests())
+	assert.NotContains(t, f.logs.String(), "dropped")
+
+	more := opus(5)
+	more.Harness = llmusage.HarnessReview
+	f.ingest(t, "t1", more)
+	assert.Equal(t, 2.0, f.requests(), "only what's new since the stored totals counts")
+}
+
 func TestService_ShrinkingTotalsAddNothing(t *testing.T) {
 	f := newService(t, llmusagetest.NewMemStore(), testPrices)
 	f.ingest(t, "t1", opus(5))

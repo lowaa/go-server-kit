@@ -41,12 +41,12 @@ func TestCategorize(t *testing.T) {
 		"ticket_review", "ticket_finish", "ticket_done", "ticket_create", "ticket_blocker_add", "ticket_blocker_remove",
 		"chat_post", "chat_read", "integration_lock", "integration_unlock")
 
-	same(llmusage.HarnessSlopReview, llmusage.CategoryFileRead, "read_file", "get_diff", "git_show", "git_log", "git_blame")
-	same(llmusage.HarnessSlopReview, llmusage.CategorySearch, "list_dir", "grep")
-	same(llmusage.HarnessSlopReview, llmusage.CategoryOther, "submit_review", "record_finding")
+	same(llmusage.HarnessReview, llmusage.CategoryFileRead, "read_file", "get_diff", "git_show", "git_log", "git_blame")
+	same(llmusage.HarnessReview, llmusage.CategorySearch, "list_dir", "grep")
+	same(llmusage.HarnessReview, llmusage.CategoryOther, "submit_review", "record_finding")
 	same(llmusage.HarnessApp, llmusage.CategoryOther, "search_orders", "Read", "bash")
 
-	for _, h := range []llmusage.Harness{llmusage.HarnessClaude, llmusage.HarnessPi, llmusage.HarnessSlopReview} {
+	for _, h := range []llmusage.Harness{llmusage.HarnessClaude, llmusage.HarnessPi, llmusage.HarnessReview} {
 		cases = append(cases,
 			tc{h, "mcp__slop-haus__ticket_get", "mcp:slop-haus", "ticket_get"},
 			tc{h, "mcp__claude_ai_Claude_Docs__batch", "mcp:claude_ai_Claude_Docs", "batch"},
