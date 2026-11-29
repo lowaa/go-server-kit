@@ -1,0 +1,23 @@
+name: ci
+
+# The jobs are go-quality's (reusable-go.yml): lint and tests, the coverage
+# ratchet, and the security scans, each running this repo's own scripts.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  go:
+    uses: lowaa/go-quality/.github/workflows/reusable-go.yml@6b1c596f1699857159e3b88600309155e8580d4f # v0.1.2
+    permissions:
+      contents: read
+      security-events: write

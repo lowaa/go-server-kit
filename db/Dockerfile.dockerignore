@@ -1,0 +1,9 @@
+**
+
+!go.mod
+!go.sum
+!db/cmd
+!db/engine
+!db/tenancy
+!db/migrations
+!db/internal

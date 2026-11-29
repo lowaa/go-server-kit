@@ -1,0 +1,2 @@
+# prices_gen.go is written by cmd/genprices (go generate ./pricing).
+prices_gen.go linguist-generated=true

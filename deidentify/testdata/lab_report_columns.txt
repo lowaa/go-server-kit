@@ -1,0 +1,16 @@
+Acme Pathology Lab
+ABN 12 345 678 901          Ph: (02) 5550 1234
+
+Patient: CITIZEN, Jane Maree        DOB: 03/07/1984      Sex: F
+Address: 42 Example Street, Faketown NSW 2999
+Medicare No: 2123 45670 1        UR: 0098812
+Ref Dr: Dr A. Specimen       Requesting Doctor: Dr B. Placeholder
+Lab No 26-4471923     Collected: 14/08/2026 08:15     Reported: 15/08/2026
+
+Full Blood Count
+
+White cell count   6.2   10^9/L   (4.0-11.0)
+Haemoglobin         145   g/L      (115-165)
+Platelets           250   10^9/L   (150-400)
+
+Comment: Results reviewed. Contact the lab on 0491 570 006 or results@acmepath.example

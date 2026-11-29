@@ -1,0 +1,29 @@
+# The packages mutation.sh mutates by default, one package directory a line,
+# relative to the module root (./db/engine). Not a pattern: ./db/... isn't
+# one. Add a package here with its first tests, then run
+# `./mutation.sh --rebaseline --packages=<it>` to start its ratchet.
+#
+# Left out:
+# - db's packages whose tests start Postgres, which a run per mutant makes
+#   too slow.
+# - ./llmusage/cmd/genprices: gremlins reports all its mutants as survivors,
+#   although mutating its error checks by hand fails the tests, so its score
+#   would ratchet nothing.
+./clock
+./web/httpx
+./web/middleware
+./web/server
+./llmusage
+./llmusage/internal/pricegen
+./llmusage/llmusagetest
+./llmusage/pricing
+./db/internal/migrationgen
+./db/cmd/go-db
+./auth/audit
+./auth/auth
+./auth/authn
+./auth/clientip
+./auth/email
+./auth/login
+./auth/ratelimit
+./deidentify
