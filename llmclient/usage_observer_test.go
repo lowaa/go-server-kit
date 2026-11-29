@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/ollama/ollama/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -31,8 +30,8 @@ func TestUsageObserver_OpenRouterComplete(t *testing.T) {
 
 func TestUsageObserver_OllamaComplete(t *testing.T) {
 	gen := &mockOllamaGenerator{}
-	gen.On("Generate", mock.Anything, mock.Anything).Return(api.GenerateResponse{
-		Response: `{"a":"x"}`, Metrics: api.Metrics{PromptEvalCount: 5, EvalCount: 3}}, nil)
+	gen.On("Generate", mock.Anything, mock.Anything).Return(&ollamaGenerateResponse{
+		Response: `{"a":"x"}`, PromptEvalCount: 5, EvalCount: 3}, nil)
 
 	var got []*CallUsage
 	ctx := WithUsageObserver(context.Background(), func(u *CallUsage) { got = append(got, u) })
@@ -47,7 +46,7 @@ func TestUsageObserver_OllamaComplete(t *testing.T) {
 
 func TestUsageObserver_NoObserverIsFine(t *testing.T) {
 	gen := &mockOllamaGenerator{}
-	gen.On("Generate", mock.Anything, mock.Anything).Return(api.GenerateResponse{Response: `{"a":"x"}`}, nil)
+	gen.On("Generate", mock.Anything, mock.Anything).Return(&ollamaGenerateResponse{Response: `{"a":"x"}`}, nil)
 	_, err := newOllamaCompleter(gen, "llama3.2").Complete(context.Background(), testRequest())
 	require.NoError(t, err)
 }
