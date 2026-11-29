@@ -15,7 +15,8 @@ import (
 // goes through the app's own policy (DefaultDeny included). Both routes
 // serve anonymous visitors as well as signed-in users, so an app marks them
 // with whatever lets a visitor through and still resolves a user when there
-// is one: Public today, an optional-user marker once auth has one.
+// is one: `authn.OptionalUser()`, which resolves the user when there is one and never
+// refuses an anonymous visitor.
 type Operations struct {
 	Read  map[string]any
 	Write map[string]any

@@ -21,9 +21,12 @@ this directory, and what does not:
 | `inventory` | [§9](#9-the-data-inventory-format) and [`inventory/README.md`](inventory/README.md) |
 | `telemetry`, `otelproxy`, `logpolicy`, `otellog` | [§8](#8-enforcement-points) (the design; there is no separate as-built section for these) |
 
+| Built elsewhere | Notes |
+|---|---|
+| [`@slop-factory/privacy`](https://github.com/lowaa/slop-factory/tree/main/js-components/privacy) | The browser side: consent banner and preferences, script gate, and the legal document page. Not in this repository |
+
 | Not built | Notes |
 |---|---|
-| The JS package `@slop-factory/privacy` (§2) | Banner, preferences dialog, script gate and document page. It lives outside this repository, so the browser-side parts of §4 to §8 are design only here |
 | `consent.Requires(...)` and `consent.NotGated()` (§8) | The processing-purpose gate. `FromContext(ctx).Granted(purpose)` is what it would call |
 | The aggregate-counter label allowlist and the CSP rules (§8) | Each app's own server and frontend |
 | App wiring (§3, §9) | Each app embeds its own inventory, legal documents and migrations |
@@ -31,8 +34,8 @@ this directory, and what does not:
 Where a section reads in the future tense or names an app's file, it is
 describing that wiring, not code in this directory.
 
-The document records what was decided with the human, makes the choices that
-were left open, and sets the contracts the code builds to.
+The document records the decisions, the choices that were left open, and the
+contracts the code builds to.
 
 > **Nothing in this document is legal advice.** It describes software
 > machinery: places where legally reviewed text and decisions go. Articles
@@ -138,11 +141,9 @@ A sibling of [`auth`](../auth/README.md) and [`db`](../db/README.md), in the sam
 | `otellog` | A service's log handler: a local copy and an OTLP export, both through `logpolicy`, the exported one tagged with the operational tier | `logpolicy`, the OTel log SDK |
 | `retention` | "Delete rows older than N, in bounded batches, per tenant, as the app role" | `db` |
 
-The ticket proposed `consent`, `legaldocs` and `dsr`. The other four are
-added here because the tickets that wait on this one already put that code
-in this library (the inventory, log policy and retention work), or need a
-shared home for it (the telemetry filter's proxy wiring). Better
-that this document names them than that each ticket invents its own.
+`inventory`, `telemetry`, `otelproxy`, `logpolicy`, `otellog` and `retention`
+sit beside `consent`, `legaldocs` and `dsr` so that code with one home in this
+library is named here, not reinvented per app.
 
 **Why one module, and why these boundaries:**
 
@@ -180,27 +181,14 @@ decisions not losing an event. Re-implementing that per app is how proof of
 consent gets subtly wrong in one of them. So `privacy` ships the Postgres
 `Store` (its SQL), and each app owns the DDL in its own migrations (§3).
 
-### JS: `@slop-factory/privacy` (not in this repository)
+### JS: `@slop-factory/privacy` (built elsewhere)
 
-One workspace package, in slop-factory's `js-components/privacy`, with two subpath exports, following
-`@slop-factory/logging`'s `exports` map:
+The browser side (consent banner and preferences, the script gate, the
+document page) is the
+[`@slop-factory/privacy`](https://github.com/lowaa/slop-factory/tree/main/js-components/privacy)
+package in another repository. This directory is the server half, and the
+rule between them is:
 
-| Export | Holds |
-|---|---|
-| `@slop-factory/privacy/consent` | `ConsentProvider`, `useConsent(purpose)`, the banner, the preferences dialog, the script gate (`loadWhenConsented` / `ConsentScript`), GPC detection, the consent check `@slop-factory/logging` takes, and the processing-consent prompt used at sign-up and before a first extraction |
-| `@slop-factory/privacy/legal_docs` | The document page (with the DRAFT banner and version history), and footer links for an app's legal pages |
-
-**Boundaries:**
-
-- **It depends on `@slop-factory/ui`, and on nothing else in
-  js-components.** `@slop-factory/logging` takes an injected consent check
-  so logging doesn't depend on privacy and privacy doesn't depend on
-  logging. The app wires the two together.
-- **`@slop-factory/auth` doesn't depend on it either.** A processing-purpose
-  consent at sign-up is a component from `privacy/consent` that the
-  app slots into the auth pages through `AuthPagesConfig`'s extension points. If
-  those points aren't enough, that work adds a slot to `@slop-factory/auth`; it
-  doesn't import privacy code into auth.
 - **The browser never decides.** The provider shows what the server's
   consent route reports, and sends decisions back to it. The purposes, the
   effective state, GPC's effect and which purposes need a decision are all
@@ -649,8 +637,7 @@ the browser, one on the server. Neither trusts the other.
 
 | Point | What it enforces | Where |
 |---|---|---|
-| **The logging package** | `@slop-factory/logging` exports error-level records (`logger.error`: crashes, unhandled rejections, failed requests, failed sign-ins) as operational, always. Analytics records (`logger.event`) are exported only when the injected consent check returns true. `debug`, `info` and `warn` stay on the console and are never exported, because the operational tier is errors only, with no breadcrumb stream. Every record carries a `privacy.tier` attribute. Attributes pass only through the per-app allowlist; URLs become route templates | `js-components/logging` |
-| **The script gate** | `loadWhenConsented(purpose, loader)` / `ConsentScript` is the only sanctioned way to load an optional script (analytics vendors, the interaction recorder, marketing). Nothing loads until the purpose is effective, and withdrawal calls the script's teardown. The interaction recorder is a dynamic import behind it, so with the flag off its code is never fetched | `@slop-factory/privacy/consent` |
+| **The browser** | The browser package (see §2) exports only error-level records as operational, and everything else only when the purpose is granted, and loads optional scripts only through its consent-gated script gate. Every record carries a `privacy.tier` attribute. Nothing in this directory trusts that: the proxy below checks again | the JS package |
 | **The otel proxy** | Drops every record whose `privacy.tier` isn't `operational` unless that tier's purpose is effective for the request. A record with no tier, or an unknown one, is dropped (fails closed). Uses `privacy/telemetry`'s policy, which rebuilds the OTLP/JSON body | `privacy/otelproxy`, mounted by each app |
 | **Processing-purpose gate** | Operations that process personal data for a processing purpose, or send a document to the LLM, carry a `consent.Requires("health_data_processing")`-style huma marker, and middleware refuses them without an effective grant. Like auth's `DefaultDeny`, a test enumerates every `RequireUser` operation and fails unless it carries either `Requires(...)` or an explicit `consent.NotGated()`, so a new processing route can't be added without a decision | the app's API server |
 | **CSP** | `script-src 'self'` and `connect-src 'self'` today, in each app's `frontend/security_headers.conf` (with tests in `frontend/nginx.bats`). Adding a third-party vendor needs its origins added there, and only there. The script gate decides *whether* it loads; CSP bounds *what* can load at all (§12) | the app's `frontend/security_headers.conf` |
@@ -658,8 +645,8 @@ the browser, one on the server. Neither trusts the other.
 | **Aggregate counters** | A label allowlist (operation, outcome class, optional coarse client type), enforced by a test that fails if any other label is registered | each app's server |
 | **Retention** | One config of periods per data class, each with its enforcing mechanism | privacy `retention`, the deployment's own configuration |
 
-**The proxy checks anonymous visitors too.** The ticket asked for the
-server-side check for signed-in users. Because the anonymous consent cookie
+**The proxy checks anonymous visitors too.** The obvious server-side check is
+for signed-in users. Because the anonymous consent cookie
 is sealed, httpOnly and sent same-origin to `/api/otel`, the proxy can
 enforce the same rule for anonymous visitors at no extra cost, so it does.
 The proxy is marked `OptionalUser` (§3) instead of `Public`, so a signed-in
@@ -762,7 +749,7 @@ interaction recording), each with its own retention and access. **Metrics**
 (the aggregate counters) go to **VictoriaMetrics**, in the `h` stack, and
 **traces** go to **VictoriaTraces**. **Grafana** dashboards visualise all of
 them. The collector routes records by the `privacy.tier` attribute
-that `@slop-factory/logging` adds, so the tier decided in the browser is the same one that
+that the browser package adds, so the tier decided in the browser is the same one that
 picks the store.
 
 **Frontend stack traces.** Source maps are **private**: generated per build
@@ -778,17 +765,17 @@ One YAML file per app, inside the app's server module:
 e.g. `<app>/server/privacy/inventory.yaml`, embedded by a small
 `privacy.go` in the same directory.
 
-**Why inside the server module, not `<app>/privacy/`** (the path the inventory
-and app-wiring tickets used): `go:embed` can't reach outside a module, and the server
+**Why inside the server module, not `<app>/privacy/`** : `go:embed` can't reach outside a module, and the server
 needs the generated legal-document fragments (§10) and the legal documents
 in its binary. A separate Go module for an app's privacy files would add
 build and CI wiring for a directory of data files. Inside the server module, the CI checks ("every table in the
 migrations is in the inventory") are ordinary Go tests next to the
-migrations they read. Those tickets' path scopes need updating (§13).
+migrations they read. 
 
 YAML rather than JSON because humans edit it and comment on it in PRs. It is
-validated against a JSON Schema that `privacy/inventory` embeds, and
-loaded through its typed Go loader.
+loaded strictly through `privacy/inventory`'s typed Go loader: the Go types
+are the schema (unknown keys are refused), so there is no separate JSON
+Schema to drift from them.
 
 ```yaml
 schema_version: 1
@@ -1045,8 +1032,7 @@ analytics events) was already decided and is in §8.
    persistent opt-out of sale/share purposes. *Accepted.*
 2. **`OptionalUser` in `auth/authn`** (§3) is built. *Accepted.*
 3. **App privacy files inside the server module**,
-   `<app>/server/privacy/` (§9). *Accepted;* the inventory and app-wiring tickets' path
-   scopes change to match.
+   `<app>/server/privacy/` (§9). *Accepted.*
 4. **The anonymous consent cookie's lifetime** is **6 months**, configurable
    and still a placeholder for legal review (§5). *Accepted.*
 5. **`material` on legal-document versions** (§6, §10) is required, with no
@@ -1260,7 +1246,7 @@ inventory by hand.
 ## 16. The legaldocs package, as built
 
 `privacy/legaldocs` implements §10 and the documents routes of §3.
-The JS side is `@slop-factory/privacy/legal_docs`, outside this repository.
+The browser side is the JS package of §2.
 
 | File | Holds |
 |---|---|

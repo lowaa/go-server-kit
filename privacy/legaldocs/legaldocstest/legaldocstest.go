@@ -117,8 +117,8 @@ func StoreSuite(t *testing.T, store legaldocs.Store) {
 	})
 }
 
-// UpdateLockEnv names the environment variable that, set to 1, makes CheckLock add the lines for versions that
-// have none. It never rewrites an existing line: a published version's lock
+// UpdateLockEnv names the environment variable that, set to 1, makes
+// CheckLock add the lines for versions that have none. It never rewrites an existing line: a published version's lock
 // is the point.
 const UpdateLockEnv = "UPDATE_VERSIONS_LOCK"
 

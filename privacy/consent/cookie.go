@@ -205,7 +205,8 @@ func (c *CookieCodec) HTTPCookie(s *CookieState, now time.Time) (*http.Cookie, e
 	if maxAge < 1 {
 		maxAge = 1
 	}
-	// #nosec G124 -- Secure is the app's configuration, deliberately with no default (README section 14)
+	// #nosec G124 -- Secure comes from the app's config: callers must set it true when served over https; the zero value (false) is for local http development
+	// (making it secure by default is a separate follow-up)
 	return &http.Cookie{
 		Name: c.name, Value: v, Path: "/", MaxAge: maxAge,
 		HttpOnly: true, Secure: c.secure, SameSite: http.SameSiteLaxMode,

@@ -130,7 +130,9 @@ func TestTablesFromListsTheMigratedTables(t *testing.T) {
 	assert.NotContains(t, names, "pg_class", "only the public schema's tables")
 }
 
-func TestRunReportsEachCheckAsASubtest(t *testing.T) {
+// A smoke test: Run reports each check as a subtest, and an app that matches
+// its inventory passes them all. The failing cases are TestCheck's.
+func TestRunPassesAMatchingApp(t *testing.T) {
 	inventoryYAML, err := os.ReadFile("../testdata/synthetic.yaml")
 	require.NoError(t, err)
 	config := filepath.Join(t.TempDir(), "config.go")

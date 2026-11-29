@@ -3,6 +3,7 @@ package telemetry_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -299,4 +300,41 @@ func TestNew_AnEventTierTakesNoAttributeAllowlist(t *testing.T) {
 	}})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "either an event tier or an attribute tier")
+}
+
+func TestApply_SessionIDMustMatchThePattern(t *testing.T) {
+	p := newPolicy(t, func(context.Context) bool { return true })
+	for _, tier := range []string{"operational", "analytics"} {
+		t.Run(tier, func(t *testing.T) {
+			sev := 17
+			bad := record(sev, str("privacy.tier", tier), str("session.id", "alice@example.com"))
+			good := record(sev, str("privacy.tier", tier), str("session.id", "0a1b-2c3d"))
+			res, err := p.Apply(context.Background(), payload(nil, bad, good), nil)
+			require.NoError(t, err)
+			assert.Equal(t, 1, res.StrippedAttributes)
+			_, _, recs := decode(t, res.Body)
+			require.Len(t, recs, 2)
+			assert.NotContains(t, recs[0].Attributes, "session.id", "free text could hold personal data")
+			assert.Equal(t, "0a1b-2c3d", recs[1].Attributes["session.id"])
+		})
+	}
+}
+
+func TestApply_OnlyTheFirstAttributesAreScanned(t *testing.T) {
+	p := newPolicy(t, nil)
+	attrs := []attr{str("privacy.tier", "operational")}
+	for i := 0; i < 62; i++ {
+		attrs = append(attrs, str(fmt.Sprintf("x%d", i), "junk"))
+	}
+	// The tier attribute and the 62 above are the first 63 scanned, so this
+	// is the 64th (the last one read) and the next is the 65th (not read).
+	attrs = append(attrs, str("error.type", "last-read"), str("http.route", "never-read"))
+
+	res, err := p.Apply(context.Background(), payload(nil, record(17, attrs...)), nil)
+	require.NoError(t, err)
+	_, _, recs := decode(t, res.Body)
+	require.Len(t, recs, 1)
+	assert.Equal(t, "last-read", recs[0].Attributes["error.type"])
+	assert.NotContains(t, recs[0].Attributes, "http.route")
+	assert.Equal(t, 62+1, res.StrippedAttributes, "62 not allowed, and the one past the cap")
 }
