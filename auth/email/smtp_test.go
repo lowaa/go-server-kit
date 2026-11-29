@@ -152,24 +152,104 @@ func TestSMTPRefusesAnAddressWithALineBreak(t *testing.T) {
 	assert.Empty(t, commands, "refused before connecting")
 }
 
-// A server that stops answering costs the caller's deadline, not forever.
-func TestSMTPHonoursTheContext(t *testing.T) {
+// silentSMTP accepts one connection and never greets on it. accepted is
+// closed once the connection is held, and the connection is released when
+// the test ends.
+func silentSMTP(t *testing.T) (host, port string, accepted <-chan struct{}) {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	defer func() { _ = ln.Close() }()
+	release := make(chan struct{})
+	acc := make(chan struct{})
+	t.Cleanup(func() {
+		close(release)
+		_ = ln.Close()
+	})
 	go func() {
 		conn, err := ln.Accept()
-		if err == nil {
-			defer func() { _ = conn.Close() }()
-			time.Sleep(5 * time.Second) // never greets
+		if err != nil {
+			return
 		}
+		defer func() { _ = conn.Close() }()
+		close(acc)
+		<-release
 	}()
+	host, port, _ = net.SplitHostPort(ln.Addr().String())
+	return host, port, acc
+}
+
+// A mail server that can't be reached is an error, not a silent drop.
+func TestSMTPReportsAServerItCannotReach(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
 	host, port, _ := net.SplitHostPort(ln.Addr().String())
+	require.NoError(t, ln.Close()) // nothing listens there now
+
+	err = NewSMTPSender(host, port, "", "", "noreply@example.com").Send(ctx(t), "user@example.com", "Hi", "body")
+	require.ErrorContains(t, err, "email: dial")
+}
+
+// A server that stops answering costs the caller's deadline, not forever.
+func TestSMTPHonoursTheContextDeadline(t *testing.T) {
+	host, port, _ := silentSMTP(t)
 	c, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
-	start := time.Now()
-	err = NewSMTPSender(host, port, "", "", "noreply@example.com").Send(c, "user@example.com", "Hi", "body")
+	err := NewSMTPSender(host, port, "", "", "noreply@example.com").Send(c, "user@example.com", "Hi", "body")
 	require.Error(t, err)
-	assert.Less(t, time.Since(start), 2*time.Second)
+}
+
+// stallingSMTP greets, reads the client's first command, then stops
+// answering. underway is closed once that command has arrived: the dial and
+// the greeting are done, so the conversation is under way.
+func stallingSMTP(t *testing.T) (host, port string, underway <-chan struct{}) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	release := make(chan struct{})
+	started := make(chan struct{})
+	t.Cleanup(func() {
+		close(release)
+		_ = ln.Close()
+	})
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err := conn.Write([]byte("220 localhost ESMTP\r\n")); err != nil {
+			return
+		}
+		if _, err := bufio.NewReader(conn).ReadString('\n'); err != nil {
+			return
+		}
+		close(started)
+		<-release
+	}()
+	host, port, _ = net.SplitHostPort(ln.Addr().String())
+	return host, port, started
+}
+
+// Cancelling the context ends a conversation already under way, with no
+// deadline to fall back on: the connection is closed under the client.
+func TestSMTPCancellingTheContextEndsTheConversation(t *testing.T) {
+	host, port, underway := stallingSMTP(t)
+	c, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	result := make(chan error, 1)
+	go func() {
+		result <- NewSMTPSender(host, port, "", "", "noreply@example.com").Send(c, "user@example.com", "Hi", "body")
+	}()
+	<-underway
+	cancel()
+	select {
+	case err := <-result:
+		require.Error(t, err)
+	// Only a guard against hanging forever if the cancellation is ignored;
+	// the test never waits on it when the code is right.
+	case <-time.After(10 * time.Second):
+		t.Fatal("Send kept waiting on a cancelled context")
+	}
 }
