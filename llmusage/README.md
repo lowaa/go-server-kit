@@ -221,10 +221,13 @@ and before that `self-review`.
 - **Your own harness fields** need the same mapping: pass a report-level
   harness, or any other harness you hold, through `Harness.Canonical()` before
   comparing it with a record's.
-- **Stored totals:** the service maps the totals your `Store` returns, so the
-  first report after the upgrade counts only what's new. Your stored history
-  still holds the old names, though. Migrate those rows to `review` in your own
-  migration, so the old and new rows join up.
+- **Stored totals:** a record's `Key()` maps the old names, so totals your
+  `Store` returns under one meet the next report as the same record, in the
+  service and in your own `Delta` calls alike: the first report after the
+  upgrade counts only what's new. Your stored rows still hold the old names,
+  though. Migrate them to `review` in your own migration, so history doesn't
+  split across two names and a store that's unique on the harness column
+  updates the row instead of adding one.
 - **Metrics:** the `harness` label is `review` from now on. Dashboards and
   alerts that filter on `slop-review` or `self-review` need updating; earlier
   series keep their old label.

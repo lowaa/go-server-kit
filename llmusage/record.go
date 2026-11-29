@@ -144,8 +144,12 @@ type RecordKey struct {
 }
 
 // Key returns the record's identity.
+//
+// The harness is taken through Canonical: a store reads its rows back without
+// JSON, so totals stored under a legacy name would otherwise key apart from
+// the next report and be counted again, by Delta or an app's own lookup.
 func (r *Record) Key() RecordKey {
-	return RecordKey{Provider: r.Provider, Model: r.Model, Harness: r.Harness, BillingMode: r.BillingMode}
+	return RecordKey{Provider: r.Provider, Model: r.Model, Harness: r.Harness.Canonical(), BillingMode: r.BillingMode}
 }
 
 type toolKey struct {
