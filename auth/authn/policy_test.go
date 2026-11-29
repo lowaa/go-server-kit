@@ -19,7 +19,7 @@ func opWith(metadata ...map[string]any) *huma.Operation {
 	return op
 }
 
-func TestAPolicyCountsItsOwnMarkersAndGoAuths(t *testing.T) {
+func TestAPolicyCountsItsOwnMarkersAndAuths(t *testing.T) {
 	agent := authn.NewMarker("test:requires-agent", "agent")
 	p := authn.NewPolicy(agent)
 
@@ -49,5 +49,5 @@ func TestAPolicyRefusesTwoMarkersWithOneKey(t *testing.T) {
 	assert.Panics(t, func() {
 		authn.NewPolicy(authn.NewMarker("test:x", "x"), authn.NewMarker("test:x", "y"))
 	})
-	assert.Panics(t, func() { authn.NewPolicy(authn.NewMarker("go-auth:public", "mine")) }, "nor may an app's reuse go-auth's")
+	assert.Panics(t, func() { authn.NewPolicy(authn.NewMarker("auth:public", "mine")) }, "nor may an app's reuse auth's")
 }

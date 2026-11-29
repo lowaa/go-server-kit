@@ -71,7 +71,7 @@ func TestANilCounterCountsNothing(t *testing.T) {
 	assert.Equal(t, "sign_in", line["action"])
 }
 
-func TestTheAppsWarningsAndGoAuthsOwnAreWarnings(t *testing.T) {
+func TestTheAppsWarningsAndAuthsOwnAreWarnings(t *testing.T) {
 	cfg := func() *audit.Config { return &audit.Config{Warnings: []audit.Action{tokenReuse}} }
 	for action, want := range map[audit.Action]string{
 		tokenReuse:               "WARN",
@@ -86,6 +86,6 @@ func TestTheAppsWarningsAndGoAuthsOwnAreWarnings(t *testing.T) {
 	assert.Equal(t, "INFO", record(t, &audit.Config{}, tokenReuse)["level"])
 }
 
-func TestCoreActionsAreTheOnesGoAuthRecords(t *testing.T) {
+func TestCoreActionsAreTheOnesAuthRecords(t *testing.T) {
 	assert.ElementsMatch(t, []audit.Action{audit.CrossOriginRefused, audit.CSRFRefused}, audit.CoreActions())
 }

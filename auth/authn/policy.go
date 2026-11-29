@@ -38,12 +38,10 @@ func (m *Marker) Name() string {
 }
 
 var (
-	// The "go-auth:" ids keep the library's former name on purpose: apps
-	// match routes against them, so they are a stable contract.
-	publicMarker = NewMarker("go-auth:public", "public")
-	userMarker   = NewMarker("go-auth:requires-user", "user")
+	publicMarker = NewMarker("auth:public", "public")
+	userMarker   = NewMarker("auth:requires-user", "user")
 
-	optionalUserMarker = NewMarker("go-auth:optional-user", "optional-user")
+	optionalUserMarker = NewMarker("auth:optional-user", "optional-user")
 )
 
 // Public marks an operation as open to anyone: signing in, signing up,
