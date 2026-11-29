@@ -1,6 +1,6 @@
-# go-deidentify
+# deidentify
 
-A Go module that replaces personal
+A package that replaces personal
 identifiers in text with typed tokens before the text goes to a model, and
 puts them back in the model's JSON answer. It knows nothing about models:
 it takes text and `json.RawMessage`, and applies to local models (Ollama)
@@ -254,13 +254,14 @@ form's labels, and logs anything else the model took:
 docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama
 docker exec ollama ollama pull gemma3:1b
 OLLAMA_HOST=http://127.0.0.1:11434 OLLAMA_MODEL=gemma3:1b \
-  go test -tags=e2e_llm -run Live -v ./...
+  go test -tags=e2e_llm -run Live -v ./deidentify/...
 ```
 
 ## Tests
 
-`./test.sh` runs lint and the tests. The tests are plain Go and need no
-Docker, a model or the network; the lint needs Docker for shellcheck.
+This library's tests are plain Go and need no Docker, a model or the
+network: `go test ./deidentify/...` from the repo root. The repo's
+`./test.sh` runs them with everything else, including lint.
 [`CONTRIBUTING.md`](../CONTRIBUTING.md) has the rest.
 
 The fixtures in `testdata/` are synthetic: invented people, ACMA's phone

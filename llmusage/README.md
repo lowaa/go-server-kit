@@ -1,6 +1,6 @@
-# go-llm-usage
+# llmusage
 
-Go module for tracking LLM usage
+Packages for tracking LLM usage
 -- cost, requests, tokens, and the kind of work (MCP, bash, file edits...)
 -- across agents and apps.
 
@@ -191,7 +191,7 @@ with `slop-haus` always admitted). Anything outside is `other`.
 diff. To refresh it:
 
 ```sh
-go generate ./pricing
+go generate ./llmusage/pricing
 ```
 
 Its version is the generation date plus a hash of the prices; records store
@@ -204,4 +204,4 @@ alias for it.
 
 ## Tests
 
-`./test.sh` runs lint and the tests. The tests are plain Go and need no Docker; the lint needs Docker for shellcheck. [`CONTRIBUTING.md`](../CONTRIBUTING.md) has the rest.
+This library's tests are plain Go and need no Docker: `go test ./llmusage/...` from the repo root. The repo's `./test.sh` runs them with everything else, including lint. [`CONTRIBUTING.md`](../CONTRIBUTING.md) has the rest.

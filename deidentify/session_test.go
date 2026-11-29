@@ -202,7 +202,14 @@ func TestSessionPrintsOnlyCounts(t *testing.T) {
 	strip(t, s, "Jane Citizen, 0491 570 006")
 
 	var logged bytes.Buffer
-	slog.New(slog.NewJSONHandler(&logged, nil)).Info("strip", "session", s)
+	// No timestamp: its digits could contain a fragment the test checks for.
+	noTime := &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		if a.Key == slog.TimeKey {
+			return slog.Attr{}
+		}
+		return a
+	}}
+	slog.New(slog.NewJSONHandler(&logged, noTime)).Info("strip", "session", s)
 	shown := fmt.Sprintf("%v %+v %#v %s %d", s, s, s, s, s) + logged.String()
 	for _, value := range []string{"Jane", "Citizen", "0491", "570"} {
 		assert.NotContains(t, shown, value)

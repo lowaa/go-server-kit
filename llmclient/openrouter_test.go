@@ -1,0 +1,195 @@
+package llmclient
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+)
+
+const testSchema = `{"type":"object","properties":{"a":{"type":"string"}},"required":["a"],"additionalProperties":false}`
+
+func testRequest() *Request {
+	return &Request{System: "be helpful", User: "form text", SchemaName: "test_schema", Schema: json.RawMessage(testSchema)}
+}
+
+type mockHTTPDoer struct {
+	mock.Mock
+}
+
+func (m *mockHTTPDoer) Do(req *http.Request) (*http.Response, error) {
+	args := m.Called(req)
+	resp, _ := args.Get(0).(*http.Response)
+	return resp, args.Error(1)
+}
+
+func jsonResponse(status int, body string) *http.Response {
+	return &http.Response{
+		StatusCode: status,
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+}
+
+// decodedRequestBody reads and re-populates req.Body (http.Request bodies
+// are single-read), returning the decoded openRouterChatRequest for
+// mock.MatchedBy assertions.
+func decodedRequestBody(t *testing.T, req *http.Request) openRouterChatRequest {
+	t.Helper()
+	data, err := io.ReadAll(req.Body)
+	require.NoError(t, err)
+	req.Body = io.NopCloser(strings.NewReader(string(data)))
+
+	var body openRouterChatRequest
+	require.NoError(t, json.Unmarshal(data, &body))
+	return body
+}
+
+func sameJSON(t *testing.T, a, b []byte) bool {
+	t.Helper()
+	var av, bv any
+	require.NoError(t, json.Unmarshal(a, &av))
+	require.NoError(t, json.Unmarshal(b, &bv))
+	return reflect.DeepEqual(av, bv)
+}
+
+// ctxKey marks a caller's context, so a test can tell it reached the
+// provider call: it is what carries a caller's deadline.
+type ctxKey struct{}
+
+func TestOpenRouterCompleter_Complete(t *testing.T) {
+	t.Run("sends the URL, headers, model and messages under the caller's context", func(t *testing.T) {
+		ctx := context.WithValue(context.Background(), ctxKey{}, "caller")
+		doer := &mockHTTPDoer{}
+		doer.On("Do", mock.MatchedBy(func(req *http.Request) bool {
+			body := decodedRequestBody(t, req)
+			return req.Context().Value(ctxKey{}) == "caller" &&
+				req.URL.String() == "https://example.test/v1/chat/completions" &&
+				req.Header.Get("Authorization") == "Bearer test-key" &&
+				req.Header.Get("Content-Type") == "application/json" &&
+				body.Model == "openai/gpt-5.6-luna" &&
+				len(body.Messages) == 2 &&
+				body.Messages[0].Role == "system" && *body.Messages[0].Content == "be helpful" &&
+				body.Messages[1].Role == "user" && *body.Messages[1].Content == "form text"
+		})).Return(jsonResponse(http.StatusOK, `{"choices":[{"message":{"content":"{\"a\":\"x\"}"}}]}`), nil)
+
+		completer := newOpenRouterCompleter(doer, "https://example.test/v1", "test-key", "openai/gpt-5.6-luna")
+		_, err := completer.Complete(ctx, testRequest())
+		require.NoError(t, err)
+		doer.AssertExpectations(t)
+	})
+
+	t.Run("sends the schema unchanged in strict mode under the request's name", func(t *testing.T) {
+		doer := &mockHTTPDoer{}
+		doer.On("Do", mock.MatchedBy(func(req *http.Request) bool {
+			body := decodedRequestBody(t, req)
+			return body.ResponseFormat != nil &&
+				body.ResponseFormat.Type == "json_schema" &&
+				body.ResponseFormat.JSONSchema.Name == "test_schema" &&
+				body.ResponseFormat.JSONSchema.Strict &&
+				sameJSON(t, body.ResponseFormat.JSONSchema.Schema, []byte(testSchema))
+		})).Return(jsonResponse(http.StatusOK, `{"choices":[{"message":{"content":"{\"a\":\"x\"}"}}]}`), nil)
+
+		completer := newOpenRouterCompleter(doer, "https://example.test/v1", "test-key", "some-model")
+		_, err := completer.Complete(context.Background(), testRequest())
+		require.NoError(t, err)
+		doer.AssertExpectations(t)
+	})
+
+	t.Run("sends the system prompt with its slots filled", func(t *testing.T) {
+		doer := &mockHTTPDoer{}
+		doer.On("Do", mock.MatchedBy(func(req *http.Request) bool {
+			body := decodedRequestBody(t, req)
+			return len(body.Messages) == 2 && *body.Messages[0].Content == `choose from ["a"]`
+		})).Return(jsonResponse(http.StatusOK, `{"choices":[{"message":{"content":"{\"a\":\"x\"}"}}]}`), nil)
+
+		req := testRequest()
+		req.System, req.SystemData = "choose from {{cats}}", map[string]string{"cats": `["a"]`}
+		_, err := newOpenRouterCompleter(doer, "https://example.test/v1", "test-key", "some-model").Complete(context.Background(), req)
+		require.NoError(t, err)
+		doer.AssertExpectations(t)
+	})
+
+	t.Run("sends nothing when a slot has no data", func(t *testing.T) {
+		doer := &mockHTTPDoer{}
+		req := testRequest()
+		req.System, req.SystemData = "choose from {{cats}}", map[string]string{}
+		_, err := newOpenRouterCompleter(doer, "https://example.test/v1", "test-key", "some-model").Complete(context.Background(), req)
+		assert.ErrorContains(t, err, "slots with no data")
+		doer.AssertNotCalled(t, "Do", mock.Anything)
+	})
+
+	t.Run("returns the content as raw JSON", func(t *testing.T) {
+		doer := &mockHTTPDoer{}
+		doer.On("Do", mock.Anything).Return(jsonResponse(http.StatusOK, `{"choices":[{"message":{"content":"{\"a\":\"x\"}"}}]}`), nil)
+
+		completer := newOpenRouterCompleter(doer, "https://example.test/v1", "test-key", "some-model")
+		raw, err := completer.Complete(context.Background(), testRequest())
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"a":"x"}`, string(raw))
+	})
+
+	t.Run("propagates transport errors", func(t *testing.T) {
+		doer := &mockHTTPDoer{}
+		doer.On("Do", mock.Anything).Return(nil, assert.AnError)
+
+		completer := newOpenRouterCompleter(doer, "https://example.test/v1", "test-key", "some-model")
+		_, err := completer.Complete(context.Background(), testRequest())
+		assert.ErrorIs(t, err, assert.AnError)
+	})
+
+	t.Run("errors on no choices", func(t *testing.T) {
+		doer := &mockHTTPDoer{}
+		doer.On("Do", mock.Anything).Return(jsonResponse(http.StatusOK, `{"choices":[]}`), nil)
+
+		completer := newOpenRouterCompleter(doer, "https://example.test/v1", "test-key", "some-model")
+		_, err := completer.Complete(context.Background(), testRequest())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "no choices")
+	})
+
+	t.Run("errors on non-JSON model output", func(t *testing.T) {
+		doer := &mockHTTPDoer{}
+		doer.On("Do", mock.Anything).Return(jsonResponse(http.StatusOK, `{"choices":[{"message":{"content":"not json"}}]}`), nil)
+
+		completer := newOpenRouterCompleter(doer, "https://example.test/v1", "test-key", "some-model")
+		_, err := completer.Complete(context.Background(), testRequest())
+		assert.ErrorIs(t, err, errNotJSON)
+	})
+}
+
+func TestOpenRouterCompleter_Info(t *testing.T) {
+	completer := newOpenRouterCompleter(&mockHTTPDoer{}, "https://example.test/v1", "test-key", "openai/gpt-5.6-luna")
+	assert.Equal(t, Info{Provider: "openrouter", Model: "openai/gpt-5.6-luna", DataPolicy: "none"}, completer.Info())
+}
+
+// The constructor a stand-in for OpenRouter is reached through: a real
+// request, over the real client, to wherever baseURL says.
+func TestNewOpenRouterCompleter(t *testing.T) {
+	var gotPath, gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"{\"a\":\"x\"}"}}]}`)
+	}))
+	defer srv.Close()
+
+	for _, baseURL := range []string{srv.URL + "/api/v1", srv.URL + "/api/v1/"} {
+		t.Run(baseURL, func(t *testing.T) {
+			gotPath, gotAuth = "", ""
+			raw, err := NewOpenRouterCompleter(baseURL, "test-key", "some-model").Complete(context.Background(), testRequest())
+			require.NoError(t, err)
+
+			assert.Equal(t, "/api/v1/chat/completions", gotPath)
+			assert.Equal(t, "Bearer test-key", gotAuth)
+			assert.JSONEq(t, `{"a":"x"}`, string(raw))
+		})
+	}
+}

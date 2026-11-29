@@ -3,7 +3,7 @@
 ## Before pushing
 
 ```sh
-./test.sh       # lint, then go vet and go test -race
+./test.sh       # lint, go vet and go test -race, then db's e2e suite (Docker)
 ./quality.sh    # the coverage ratchet
 ./scan.sh       # govulncheck and gitleaks, SARIF to security-reports/ (report-only)
 ```

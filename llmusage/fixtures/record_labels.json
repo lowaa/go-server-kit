@@ -1,5 +1,5 @@
 {
-  "description": "Shared test cases for the label fields (provider, model, tool) of an LLM usage record, which the server refuses a whole report over. Each client's own patterns (the Claude hook's usage-report.py, the supervisor's usage/, the pi extension) and go-llm-usage's validation all read this file, so they accept and refuse the same values. A client may be stricter than the server only where the fixture does not list the value.",
+  "description": "Shared test cases for the label fields (provider, model, tool) of an LLM usage record, which the server refuses a whole report over. Each client's own patterns (the Claude hook's usage-report.py, the supervisor's usage/, the pi extension) and llmusage's validation all read this file, so they accept and refuse the same values. A client may be stricter than the server only where the fixture does not list the value.",
   "provider": {
     "valid": [
       "anthropic",

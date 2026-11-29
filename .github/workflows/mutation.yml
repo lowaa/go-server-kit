@@ -18,5 +18,3 @@ jobs:
     uses: lowaa/go-quality/.github/workflows/reusable-mutation.yml@6b1c596f1699857159e3b88600309155e8580d4f # v0.1.2
     with:
       packages: ${{ inputs.packages }}
-      # db's tests start Postgres containers, which a mutation run repeats.
-      timeout-minutes: 240

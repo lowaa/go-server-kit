@@ -1,4 +1,4 @@
-# go-web
+# web
 
 Small building blocks for Go HTTP services.
 
@@ -12,4 +12,4 @@ go get github.com/lowaa/go-server-kit
 
 ## Tests
 
-`./test.sh` runs lint and the tests. The tests are plain Go and need no Docker; the lint needs Docker for shellcheck. [`CONTRIBUTING.md`](../CONTRIBUTING.md) has the rest.
+This library's tests are plain Go and need no Docker: `go test ./web/...` from the repo root. The repo's `./test.sh` runs them with everything else, including lint. [`CONTRIBUTING.md`](../CONTRIBUTING.md) has the rest.
