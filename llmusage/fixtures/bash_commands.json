@@ -63,7 +63,7 @@
     {"name": "uppercase program", "command_line": "Rscript analyse.R", "expected": ["other"]},
     {"name": "env wrapper with chain", "command_line": "env GOOS=linux go build -o bin/x . && docker build -t x .", "expected": ["go build", "docker build"]},
     {"name": "uv run", "command_line": "uv run --directory tools pytest -q", "expected": ["uv run"]},
-    {"name": "helm namespace", "command_line": "helm -n slop-haus upgrade --install x ./chart", "expected": ["helm upgrade"]},
+    {"name": "helm namespace", "command_line": "helm -n tickets upgrade --install x ./chart", "expected": ["helm upgrade"]},
     {"name": "escaped quote inside double quotes", "command_line": "echo \"say \\\"a && b\\\" | c\" && ls", "expected": ["echo", "ls"]},
     {"name": "redirection before pipe without spaces", "command_line": "make 2>&1|tee out", "expected": ["make", "tee"]},
     {"name": "ampersand redirection", "command_line": "git status &>/dev/null && ls", "expected": ["git status", "ls"]},

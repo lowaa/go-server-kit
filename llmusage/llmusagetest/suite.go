@@ -70,7 +70,7 @@ func StoreSuite(t *testing.T, newStore func(t *testing.T) llmusage.Store) {
 		second := Sample("anthropic", "claude-opus-5-5", 2)
 		second.Tools = []llmusage.ToolUsage{
 			{Category: "file_read", Tool: "Read", Calls: 6, DurationMs: 8, ResultBytes: 9100},
-			{Category: "mcp:slop-haus", Tool: "mcp__slop-haus__ticket_get", Calls: 1, DurationMs: 50, ResultBytes: 2000},
+			{Category: "mcp:tickets", Tool: "mcp__tickets__ticket_get", Calls: 1, DurationMs: 50, ResultBytes: 2000},
 		}
 		assertSame(t, []llmusage.Record{*first}, upsert(t, s, key, []llmusage.Record{*second}))
 		assertSame(t, []llmusage.Record{*second}, upsert(t, s, key, []llmusage.Record{*second}))
