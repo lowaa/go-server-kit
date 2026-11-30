@@ -1,6 +1,7 @@
 package llmusage
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -17,11 +18,6 @@ const (
 	CategoryWeb       = "web"
 	CategorySubagent  = "subagent"
 	CategoryOther     = "other"
-
-	// SlopHausMCPServer is the server name slop-haus's MCP tools appear
-	// under, in Claude Code (mcp__slop-haus__<tool>) and, via pi's
-	// extension, as its own category.
-	SlopHausMCPServer = "slop-haus"
 )
 
 var fixedCategories = map[string]bool{
@@ -31,7 +27,7 @@ var fixedCategories = map[string]bool{
 
 var mcpServerPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-// ValidCategory reports whether c is one Categorize can return.
+// ValidCategory reports whether c is one Collector.Categorize can return.
 func ValidCategory(c string) bool {
 	if server, ok := strings.CutPrefix(c, CategoryMCPPrefix); ok {
 		return mcpServerPattern.MatchString(server)
@@ -69,19 +65,6 @@ var piTools = map[string]string{
 	"ls":         CategorySearch,
 }
 
-// slopHausTools are the slop-haus MCP server's tools. pi has no MCP client,
-// so slop-haus's pi extension registers them as plain pi tools under these
-// names; they count as mcp:slop-haus because that is what they stand in
-// for. A tool the server adds later lands in "other" until it's listed here.
-var slopHausTools = map[string]bool{
-	"checkin": true, "ticket_next": true, "ticket_wait": true, "ticket_get": true,
-	"ticket_search": true, "ticket_comment": true, "ticket_edit": true,
-	"ticket_scope_extend": true, "ticket_release": true, "ticket_discuss": true,
-	"ticket_prepare": true, "ticket_review": true, "ticket_finish": true, "ticket_done": true,
-	"ticket_create": true, "ticket_blocker_add": true, "ticket_blocker_remove": true,
-	"chat_post": true, "chat_read": true, "integration_lock": true, "integration_unlock": true,
-}
-
 // reviewTools are a code-review harness's reviewer tools. Its git_* tools read
 // repository content through fixed git queries, so they are file reads,
 // not bash.
@@ -95,11 +78,59 @@ var reviewTools = map[string]string{
 	"grep":      CategorySearch,
 }
 
-// Categorize maps a raw tool name, as harness reported it, to its category
-// and its name within that category: "mcp__slop-haus__ticket_get" is
-// ("mcp:slop-haus", "ticket_get"); everything else keeps its name. A tool
-// it doesn't know is CategoryOther.
-func Categorize(harness Harness, toolName string) (category, tool string) {
+// MCPServer is an MCP server of the app's own, named in CollectorOptions.
+type MCPServer struct {
+	// Name is what its tools appear under: mcp__<Name>__<tool>.
+	Name string
+	// PiTools are its tools as pi reports them. pi has no MCP client, so an
+	// app's pi extension registers the server's tools as plain pi tools;
+	// listed here, they count as the server's rather than as "other". A
+	// tool the server adds later is "other" until it is listed.
+	PiTools []string
+}
+
+// categorizer maps tool names to categories. It is built once, from the
+// app's MCP servers, and never changes, so it needs no lock.
+type categorizer struct {
+	// piMCP maps a pi tool name to the category of the MCP server it stands
+	// in for.
+	piMCP map[string]string
+}
+
+func newCategorizer(servers []MCPServer) (*categorizer, error) {
+	if len(servers) > MaxMCPServerLabels {
+		return nil, fmt.Errorf("llmusage: %d MCP servers, more than the %d that get labels", len(servers), MaxMCPServerLabels)
+	}
+	c := &categorizer{piMCP: map[string]string{}}
+	seen := map[string]bool{}
+	for _, srv := range servers {
+		if !mcpServerPattern.MatchString(srv.Name) {
+			return nil, fmt.Errorf("llmusage: MCP server name %q is not a valid label", srv.Name)
+		}
+		if seen[srv.Name] {
+			return nil, fmt.Errorf("llmusage: MCP server %q is named twice", srv.Name)
+		}
+		seen[srv.Name] = true
+		for _, tool := range srv.PiTools {
+			// A built-in pi tool keeps its own category, so a server can't
+			// claim one: "read" listed by mistake would hide every file read.
+			if _, builtin := piTools[tool]; builtin {
+				return nil, fmt.Errorf("llmusage: MCP server %q lists pi's own tool %q", srv.Name, tool)
+			}
+			if other, taken := c.piMCP[tool]; taken {
+				return nil, fmt.Errorf("llmusage: pi tool %q is listed by %q and %q", tool, strings.TrimPrefix(other, CategoryMCPPrefix), srv.Name)
+			}
+			c.piMCP[tool] = CategoryMCPPrefix + srv.Name
+		}
+	}
+	return c, nil
+}
+
+// categorize maps a raw tool name, as the harness reported it, to its
+// category and its name within that category: "mcp__tickets__get" is
+// ("mcp:tickets", "get"); everything else keeps its name. A tool it doesn't
+// know is CategoryOther.
+func (c *categorizer) categorize(harness Harness, toolName string) (category, tool string) {
 	if rest, ok := strings.CutPrefix(toolName, "mcp__"); ok {
 		server, name, found := strings.Cut(rest, "__")
 		if found && name != "" && mcpServerPattern.MatchString(server) {
@@ -112,15 +143,15 @@ func Categorize(harness Harness, toolName string) (category, tool string) {
 	case HarnessClaude:
 		table = claudeTools
 	case HarnessPi:
-		if slopHausTools[toolName] {
-			return CategoryMCPPrefix + SlopHausMCPServer, toolName
+		if category, ok := c.piMCP[toolName]; ok {
+			return category, toolName
 		}
 		table = piTools
 	case HarnessReview:
 		table = reviewTools
 	}
-	if c, ok := table[toolName]; ok {
-		return c, toolName
+	if category, ok := table[toolName]; ok {
+		return category, toolName
 	}
 	return CategoryOther, toolName
 }

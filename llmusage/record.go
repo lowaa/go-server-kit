@@ -1,7 +1,6 @@
 package llmusage
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -43,37 +42,7 @@ const (
 var (
 	validBillingModes = map[BillingMode]bool{BillingMetered: true, BillingSubscription: true}
 	validHarnesses    = map[Harness]bool{HarnessClaude: true, HarnessPi: true, HarnessReview: true, HarnessApp: true}
-
-	// legacyHarnesses are the names reviewers reported under before
-	// "review". See Canonical.
-	legacyHarnesses = map[Harness]Harness{"slop-review": HarnessReview, "self-review": HarnessReview}
 )
-
-// Canonical maps a harness name reviewers reported under before "review"
-// (slop-review, self-review) to HarnessReview, and returns any other name as
-// it is. Decoding a Record applies it, so a client not yet updated is counted
-// rather than refused; an app applies it too wherever it holds a harness of
-// its own, such as a report-level field or a column of stored totals.
-func (h Harness) Canonical() Harness {
-	if current, ok := legacyHarnesses[h]; ok {
-		return current
-	}
-	return h
-}
-
-// UnmarshalJSON reads a harness through Canonical. A null leaves the value as
-// it was, as for any other JSON field.
-func (h *Harness) UnmarshalJSON(data []byte) error {
-	if string(data) == "null" {
-		return nil
-	}
-	var s string
-	if err := json.Unmarshal(data, &s); err != nil {
-		return fmt.Errorf("llmusage: harness: %w", err)
-	}
-	*h = Harness(s).Canonical()
-	return nil
-}
 
 // Record is one unit of usage for one model: the full totals so far for
 // one transcript (or run), not an increment. It is the wire format a
@@ -118,11 +87,12 @@ type Record struct {
 // ToolUsage is the totals for one tool (and, for bash, one command) within
 // a Record.
 type ToolUsage struct {
-	// Category is set by the receiver with Categorize; a client leaves it
-	// empty and sends the raw Tool name, so the mapping lives in one place.
+	// Category is set by the receiver with Collector.Categorize; a client
+	// leaves it empty and sends the raw Tool name, so the mapping lives in
+	// one place.
 	Category string `json:"category,omitempty"`
 	// Tool is the raw tool name as the harness reported it, e.g. "Bash" or
-	// "mcp__slop-haus__ticket_get".
+	// "mcp__tickets__get".
 	Tool string `json:"tool"`
 	// Command is the program (and allowlisted subcommand) a bash call ran,
 	// extracted on the client so full command lines never leave the
@@ -144,12 +114,8 @@ type RecordKey struct {
 }
 
 // Key returns the record's identity.
-//
-// The harness is taken through Canonical: a store reads its rows back without
-// JSON, so totals stored under a legacy name would otherwise key apart from
-// the next report and be counted again, by Delta or an app's own lookup.
 func (r *Record) Key() RecordKey {
-	return RecordKey{Provider: r.Provider, Model: r.Model, Harness: r.Harness.Canonical(), BillingMode: r.BillingMode}
+	return RecordKey{Provider: r.Provider, Model: r.Model, Harness: r.Harness, BillingMode: r.BillingMode}
 }
 
 type toolKey struct {
