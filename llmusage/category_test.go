@@ -102,12 +102,14 @@ func TestNewCollector_RefusesMCPServersItCannotLabel(t *testing.T) {
 		servers []llmusage.MCPServer
 		want    string
 	}{
-		"bad name":         {[]llmusage.MCPServer{{Name: "bad name"}}, `"bad name" is not a valid label`},
-		"empty name":       {[]llmusage.MCPServer{{Name: ""}}, `"" is not a valid label`},
-		"named twice":      {[]llmusage.MCPServer{ticketsServer, {Name: "tickets"}}, `"tickets" is named twice`},
-		"pi's own tool":    {[]llmusage.MCPServer{{Name: "files", PiTools: []string{"read"}}}, `lists pi's own tool "read"`},
-		"a tool two claim": {[]llmusage.MCPServer{ticketsServer, {Name: "chat", PiTools: []string{"chat_post"}}}, `"chat_post" is listed by "tickets" and "chat"`},
-		"too many":         {tooMany, "more than the 32 that get labels"},
+		"bad name":          {[]llmusage.MCPServer{{Name: "bad name"}}, `"bad name" is not a valid label`},
+		"empty name":        {[]llmusage.MCPServer{{Name: ""}}, `"" is not a valid label`},
+		"named twice":       {[]llmusage.MCPServer{ticketsServer, {Name: "tickets"}}, `"tickets" is named twice`},
+		"pi's own tool":     {[]llmusage.MCPServer{{Name: "files", PiTools: []string{"read"}}}, `lists pi's own tool "read"`},
+		"a tool two claim":  {[]llmusage.MCPServer{ticketsServer, {Name: "chat", PiTools: []string{"chat_post"}}}, `"chat_post" is listed by "tickets" and "chat"`},
+		"too many":          {tooMany, "more than the 32 that get labels"},
+		"the overflow name": {[]llmusage.MCPServer{{Name: "other"}}, `"other" is the overflow label`},
+		"an MCP tool name":  {[]llmusage.MCPServer{{Name: "tickets", PiTools: []string{"mcp__vendor__get"}}}, `"mcp__vendor__get", an MCP tool name`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := llmusage.NewCollector(&llmusage.CollectorOptions{Models: testPrices, MCPServers: tc.servers})

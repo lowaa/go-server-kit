@@ -107,6 +107,10 @@ func newCategorizer(servers []MCPServer) (*categorizer, error) {
 		if !mcpServerPattern.MatchString(srv.Name) {
 			return nil, fmt.Errorf("llmusage: MCP server name %q is not a valid label", srv.Name)
 		}
+		// mcp:other is where servers past the label budget are counted.
+		if srv.Name == LabelOther {
+			return nil, fmt.Errorf("llmusage: MCP server name %q is the overflow label", srv.Name)
+		}
 		if seen[srv.Name] {
 			return nil, fmt.Errorf("llmusage: MCP server %q is named twice", srv.Name)
 		}
@@ -116,6 +120,11 @@ func newCategorizer(servers []MCPServer) (*categorizer, error) {
 			// claim one: "read" listed by mistake would hide every file read.
 			if _, builtin := piTools[tool]; builtin {
 				return nil, fmt.Errorf("llmusage: MCP server %q lists pi's own tool %q", srv.Name, tool)
+			}
+			// An mcp__ name is parsed as its own server's before PiTools
+			// are looked at, so listing one would do nothing.
+			if strings.HasPrefix(tool, "mcp__") {
+				return nil, fmt.Errorf("llmusage: MCP server %q lists %q, an MCP tool name, as a pi tool", srv.Name, tool)
 			}
 			if other, taken := c.piMCP[tool]; taken {
 				return nil, fmt.Errorf("llmusage: pi tool %q is listed by %q and %q", tool, strings.TrimPrefix(other, CategoryMCPPrefix), srv.Name)

@@ -148,7 +148,8 @@ INSERT INTO llm_tool_usage ...;
 
 Clients send **raw tool names**; the receiver categorises them with
 `Collector.Categorize`, so the mapping lives here, and the `Service` stores
-the same categories the metrics show. Categories are `mcp:<server>`,
+categories by the same mapping the metrics use (the metrics then bound MCP
+servers to a label budget; the database keeps the real name). Categories are `mcp:<server>`,
 `bash`, `file_read`, `file_edit`, `search`, `web`, `subagent` and `other`.
 
 An app with MCP servers of its own names them in `CollectorOptions`:
@@ -166,9 +167,10 @@ collector, err := llmusage.NewCollector(&llmusage.CollectorOptions{
 ```
 
 Each named server has its own `tool_category` from the start (see
-*Metrics*). `NewCollector` refuses a server name that isn't a valid label,
-a server named twice, a pi tool two servers list, and pi's own tools
-(`read`, `bash`...), which keep their category.
+*Metrics*). `NewCollector` refuses a server name that isn't a valid label
+or is `other` (the overflow label), a server named twice, a pi tool two
+servers list, an `mcp__` name as a pi tool, and pi's own tools (`read`,
+`bash`...), which keep their category.
 
 A bash call's `command` is the program plus, for a few programs, a
 subcommand (`git status`, `go test`). The client extracts it, so full
