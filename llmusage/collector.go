@@ -58,6 +58,10 @@ type CollectorOptions struct {
 	// Pricer's table, so every model with an estimate has its own series and
 	// any other is LabelOther. Required.
 	Models ModelSet
+	// MCPServers are the app's own MCP servers. Each has a tool_category of
+	// its own from the start, so servers seen first can't crowd it out of
+	// the MaxMCPServerLabels, and its PiTools count as its own. Optional.
+	MCPServers []MCPServer
 }
 
 // Collector is the Prometheus side of LLM usage, the same in every app so
@@ -74,7 +78,8 @@ type CollectorOptions struct {
 //
 // Its methods are safe for concurrent use.
 type Collector struct {
-	models ModelSet
+	models     ModelSet
+	categories *categorizer
 
 	mu         sync.Mutex
 	mcpServers map[string]bool
@@ -94,13 +99,21 @@ func NewCollector(opts *CollectorOptions) (*Collector, error) {
 	if opts == nil || opts.Models == nil {
 		return nil, errors.New("llmusage: CollectorOptions needs Models")
 	}
+	categories, err := newCategorizer(opts.MCPServers)
+	if err != nil {
+		return nil, err
+	}
+	admitted := make(map[string]bool, len(opts.MCPServers))
+	for _, srv := range opts.MCPServers {
+		admitted[srv.Name] = true
+	}
 	counter := func(name, help string, labels []string) *prometheus.CounterVec {
 		return prometheus.NewCounterVec(prometheus.CounterOpts{Name: name, Help: help}, labels)
 	}
 	return &Collector{
-		models: opts.Models,
-		// slop-haus's own server is pre-admitted so others can't crowd it out.
-		mcpServers: map[string]bool{SlopHausMCPServer: true},
+		models:     opts.Models,
+		categories: categories,
+		mcpServers: admitted,
 		requests:   counter("llm_requests_total", "LLM requests.", baseLabels),
 		tokens: counter("llm_tokens_total",
 			"LLM tokens by type. input excludes cache reads and writes; reasoning is part of output, not in addition to it.",
@@ -176,7 +189,7 @@ func (c *Collector) Add(delta *Record) error {
 		u := &delta.Tools[i]
 		// Categorised here rather than trusting u.Category, so the label
 		// is bounded whatever the caller filled in.
-		category, _ := Categorize(delta.Harness, u.Tool)
+		category, _ := c.Categorize(delta.Harness, u.Tool)
 		labels := with(c.categoryLabel(category), CommandLabel(u.Command))
 		c.toolCalls.WithLabelValues(labels...).Add(float64(u.Calls))
 		c.toolErrors.WithLabelValues(labels...).Add(float64(u.Errors))
@@ -184,6 +197,17 @@ func (c *Collector) Add(delta *Record) error {
 		c.toolBytes.WithLabelValues(labels...).Add(float64(u.ResultBytes))
 	}
 	return nil
+}
+
+// Categorize maps a raw tool name, as the harness reported it, to its
+// category and its name within that category: "mcp__tickets__get" is
+// ("mcp:tickets", "get"), as is "get" from pi when CollectorOptions lists
+// it among the tickets server's PiTools; everything else keeps its name. A
+// tool it doesn't know is CategoryOther. The Service categorises stored
+// totals with it, and an app that categorises usage itself should too, so
+// the database and the metrics agree.
+func (c *Collector) Categorize(harness Harness, toolName string) (category, tool string) {
+	return c.categories.categorize(harness, toolName)
 }
 
 func (c *Collector) providerLabel(provider string) string {

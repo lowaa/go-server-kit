@@ -19,9 +19,8 @@ type metrics struct {
 	registry *prometheus.Registry
 }
 
-func newMetrics(t *testing.T) (*llmusage.Collector, *metrics) {
-	c, err := llmusage.NewCollector(&llmusage.CollectorOptions{Models: testPrices})
-	require.NoError(t, err)
+func newMetrics(t *testing.T, servers ...llmusage.MCPServer) (*llmusage.Collector, *metrics) {
+	c := collectorWith(t, servers...)
 	reg := prometheus.NewRegistry()
 	require.NoError(t, reg.Register(c))
 	return c, &metrics{t: t, registry: reg}
@@ -128,7 +127,7 @@ func TestCollector_Add(t *testing.T) {
 	d.Tools = []llmusage.ToolUsage{
 		{Tool: "Bash", Command: "git status", Calls: 3, Errors: 1, DurationMs: 2500, ResultBytes: 100},
 		{Tool: "Bash", Command: "rogue-tool --x", Calls: 1},
-		{Tool: "mcp__slop-haus__ticket_get", Calls: 4, ResultBytes: 10},
+		{Tool: "mcp__tickets__ticket_get", Calls: 4, ResultBytes: 10},
 		{Category: "web", Tool: "Read", Calls: 1},
 	}
 	require.NoError(t, c.Add(d))
@@ -149,7 +148,7 @@ func TestCollector_Add(t *testing.T) {
 	assert.Equal(t, 200.0, m.value("llm_tool_result_bytes_total", gitStatus))
 	assert.Equal(t, 2.0, m.value("llm_tool_calls_total", with(opusLabels, "tool_category", "bash", "command", "other")),
 		"a command outside the allowlist is labelled other")
-	assert.Equal(t, 8.0, m.value("llm_tool_calls_total", with(opusLabels, "tool_category", "mcp:slop-haus", "command", "")))
+	assert.Equal(t, 8.0, m.value("llm_tool_calls_total", with(opusLabels, "tool_category", "mcp:tickets", "command", "")))
 	assert.Equal(t, 2.0, m.value("llm_tool_calls_total", with(opusLabels, "tool_category", "file_read")),
 		"the collector categorises the raw tool name itself, whatever Category says")
 }
@@ -204,28 +203,40 @@ func TestCollector_BoundsReporterChosenLabels(t *testing.T) {
 	assert.Equal(t, 1.0, m.value("llm_requests_total", map[string]string{"provider": "openrouter", "model": "anthropic/claude-opus-5.5"}))
 }
 
+// MCP servers are admitted first come, first served, except the app's own,
+// which has a series from the start: other servers can't crowd it out.
 func TestCollector_BoundsMCPServers(t *testing.T) {
-	c, m := newMetrics(t)
-	add := func(server string) {
-		d := llmusagetest.Sample("anthropic", "claude-opus-5-5", 1)
-		d.Tools = []llmusage.ToolUsage{{Tool: "mcp__" + server + "__x", Calls: 1}}
-		require.NoError(t, c.Add(d))
-	}
-	// slop-haus is pre-admitted, so this fills the rest of the budget.
-	for i := 0; i < llmusage.MaxMCPServerLabels-1; i++ {
-		add(fmt.Sprintf("server-%d", i))
-	}
-	add("one-too-many")
-	add("server-0")
-	add("slop-haus")
+	for name, tc := range map[string]struct {
+		servers []llmusage.MCPServer
+		// tickets is the app's own server, and reported last.
+		tickets, other float64
+	}{
+		"the app's own server is admitted from the start": {[]llmusage.MCPServer{ticketsServer}, 1, 1},
+		"an unnamed server takes its turn":                {nil, 0, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, m := newMetrics(t, tc.servers...)
+			add := func(server string) {
+				d := llmusagetest.Sample("anthropic", "claude-opus-5-5", 1)
+				d.Tools = []llmusage.ToolUsage{{Tool: "mcp__" + server + "__x", Calls: 1}}
+				require.NoError(t, c.Add(d))
+			}
+			for i := 0; i < llmusage.MaxMCPServerLabels-len(tc.servers); i++ {
+				add(fmt.Sprintf("server-%d", i))
+			}
+			add("one-too-many")
+			add("server-0")
+			add("tickets")
 
-	calls := func(category string) float64 {
-		return m.value("llm_tool_calls_total", map[string]string{"tool_category": category})
+			calls := func(category string) float64 {
+				return m.value("llm_tool_calls_total", map[string]string{"tool_category": category})
+			}
+			assert.Equal(t, 0.0, calls("mcp:one-too-many"), "past the budget a server has no series")
+			assert.Equal(t, 2.0, calls("mcp:server-0"), "admitted servers keep their series")
+			assert.Equal(t, tc.tickets, calls("mcp:tickets"))
+			assert.Equal(t, tc.other, calls("mcp:other"))
+		})
 	}
-	assert.Equal(t, 0.0, calls("mcp:one-too-many"), "past the budget a server has no series")
-	assert.Equal(t, 1.0, calls("mcp:other"))
-	assert.Equal(t, 2.0, calls("mcp:server-0"), "admitted servers keep their series")
-	assert.Equal(t, 1.0, calls("mcp:slop-haus"))
 }
 
 func TestNewCollector_RequiresModels(t *testing.T) {

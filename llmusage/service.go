@@ -103,7 +103,7 @@ func (s *Service) Ingest(ctx context.Context, key TranscriptKey, records []Recor
 	for i := range records {
 		r := records[i].Clone()
 		for j := range r.Tools {
-			r.Tools[j].Category, _ = Categorize(r.Harness, r.Tools[j].Tool)
+			r.Tools[j].Category, _ = s.collector.Categorize(r.Harness, r.Tools[j].Tool)
 		}
 		s.pricer.Estimate(r)
 		// Again, now that the server's own fields are filled in, so a

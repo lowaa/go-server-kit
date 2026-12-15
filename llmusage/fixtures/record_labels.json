@@ -45,7 +45,7 @@
   "tool": {
     "valid": [
       "Bash",
-      "mcp__slop-haus__ticket_get",
+      "mcp__tickets__ticket_get",
       "_x",
       "a.b:c-d",
       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

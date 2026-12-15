@@ -18,14 +18,13 @@ built here, with the same names and labels.
 
 | Package | What it holds |
 |---|---|
-| `llmusage` (module root) | `Record` (the wire format) and `Validate`; `BillingMode`; `Categorize` for tool categories; `ValidCommand`/`CommandLabel` for bash commands; `Delta`; the Prometheus `Collector`; the ingest `Service` and the `Store` interface it uses |
+| `llmusage` (module root) | `Record` (the wire format) and `Validate`; `BillingMode`; tool categories (`Collector.Categorize`); `ValidCommand`/`CommandLabel` for bash commands; `Delta`; the Prometheus `Collector`; the ingest `Service` and the `Store` interface it uses |
 | `pricing` | The generated price table, model aliases and `Estimate` |
 | `llmusagetest` | `StoreSuite`, the tests every app's `Store` must pass, and `MemStore` |
 | `cmd/genprices` | Regenerates `pricing/prices_gen.go` |
 
 `Record.Harness` says what ran the model: `claude`, `pi`, `review` (a code
-reviewer's agent loop; see *Upgrading to v0.2.0* below for the older
-`slop-review` and `self-review`), or
+reviewer's agent loop), or
 `app` -- an app's own server calling a model for one of its features,
 which maps no tool names, so its tools are all
 `other`.
@@ -148,8 +147,30 @@ INSERT INTO llm_tool_usage ...;
 ## Tools and bash commands
 
 Clients send **raw tool names**; the receiver categorises them with
-`Categorize`, so the mapping lives here. Categories are `mcp:<server>`,
+`Collector.Categorize`, so the mapping lives here, and the `Service` stores
+categories by the same mapping the metrics use (the metrics then bound MCP
+servers to a label budget; the database keeps the real name). Categories are `mcp:<server>`,
 `bash`, `file_read`, `file_edit`, `search`, `web`, `subagent` and `other`.
+
+An app with MCP servers of its own names them in `CollectorOptions`:
+
+```go
+collector, err := llmusage.NewCollector(&llmusage.CollectorOptions{
+	Models: prices,
+	MCPServers: []llmusage.MCPServer{{
+		Name: "tickets",
+		// pi has no MCP client, so the app's pi extension registers the
+		// server's tools as plain pi tools; these count as mcp:tickets.
+		PiTools: []string{"ticket_get", "ticket_comment"},
+	}},
+})
+```
+
+Each named server has its own `tool_category` from the start (see
+*Metrics*). `NewCollector` refuses a server name that isn't a valid label
+or is `other` (the overflow label), a server named twice, a pi tool two
+servers list, an `mcp__` name as a pi tool, and pi's own tools (`read`,
+`bash`...), which keep their category.
 
 A bash call's `command` is the program plus, for a few programs, a
 subcommand (`git status`, `go test`). The client extracts it, so full
@@ -183,8 +204,9 @@ Reporters choose provider, model and MCP server names, and every new label
 value is a series held until restart, so each is bounded: `provider` to
 the providers the harnesses use, `model` to the models the price table
 knows (so an unpriced model is `other`; the database has its name), and
-MCP servers to the first `MaxMCPServerLabels` seen (`mcp:other` after that,
-with `slop-haus` always admitted). Anything outside is `other`.
+MCP servers to the first `MaxMCPServerLabels` seen (`mcp:other` after that;
+the servers named in `CollectorOptions.MCPServers` are admitted from the
+start, so others can't crowd them out). Anything outside is `other`.
 
 ## Prices
 
@@ -208,29 +230,17 @@ alias for it.
 
 This library's tests are plain Go and need no Docker: `go test ./llmusage/...` from the repo root. The repo's `./test.sh` runs them with everything else, including lint. [`CONTRIBUTING.md`](../CONTRIBUTING.md) has the rest.
 
-## Upgrading to v0.2.0
+## Upgrading to v0.3.0
 
-The reviewer harness is `review`, which was `slop-review` (`HarnessSlopReview`)
-and before that `self-review`.
-
-- **Go code:** use `HarnessReview`. `HarnessSlopReview` is gone, so the
-  compiler finds every use.
-- **Reports from clients not yet updated** keep working. Decoding a `Record`
-  maps either old name to `review`, so the report is counted under `review`
-  rather than refused.
-- **Migrate your stored rows first. This step is required.** Rename `slop-review`
-  and `self-review` to `review` in every table that stores a harness, in a
-  migration that runs in the same deploy, before the new version serves
-  reports. The library can't map rows your own code reads: a store that
-  loads record rows and their tool rows separately, and joins them on a key
-  it builds from the columns, finds an old-name tool row matching no record,
-  and fails the load.
-- **Your own harness fields and keys** need the same mapping: pass a
-  report-level harness, or the harness of any `RecordKey` you build yourself
-  (from scanned columns, say), through `Harness.Canonical()` before comparing it
-  with a record's. `Record.Key()` already does: totals a `Store` returns under
-  an old name meet the next report as the same record, in the service and in
-  your own `Delta` calls alike.
-- **Metrics:** the `harness` label is `review` from now on. Dashboards and
-  alerts that filter on `slop-review` or `self-review` need updating; earlier
-  series keep their old label.
+- **Tool categories come from the Collector.** `Categorize` is now
+  `Collector.Categorize`, so an app that categorises usage itself does it
+  the same way as the metrics. `SlopHausMCPServer` and the built-in list of
+  its pi tools are gone: an app with an MCP server of its own names it, and
+  its pi tools, in `CollectorOptions.MCPServers`. Until it does, its pi
+  tools are `other` and its server takes its turn for a label like any
+  other.
+- **Review's old harness names are refused.** `slop-review` and
+  `self-review` no longer decode as `review`, and `Harness.Canonical()` is
+  gone. Stored rows under either name must be renamed to `review` (v0.2.0
+  asked for that migration) before upgrading, or they key apart from new
+  reports and fail to load in a store that joins on the harness.

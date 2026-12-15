@@ -74,22 +74,6 @@ func TestDelta_RepeatIsZero(t *testing.T) {
 	assert.False(t, d.Shrank())
 }
 
-// Totals stored under slop-review, read back by an app's store without JSON,
-// are the same record as the next report under review: only what's new
-// counts, so an app's own rollup doesn't count them twice.
-func TestDelta_StoredUnderALegacyHarnessMeetsTheSameRecord(t *testing.T) {
-	old := llmusagetest.Sample("anthropic", "claude-opus-5-5", 3)
-	old.Harness = "slop-review"
-	cur := llmusagetest.Sample("anthropic", "claude-opus-5-5", 5)
-	cur.Harness = llmusage.HarnessReview
-
-	assert.Equal(t, cur.Key(), old.Key())
-	d, err := llmusage.Delta(old, cur)
-	require.NoError(t, err)
-	assert.Equal(t, int64(2), d.Requests)
-	assert.Equal(t, llmusage.HarnessReview, d.Harness)
-}
-
 func TestDelta_Costs(t *testing.T) {
 	for name, tc := range map[string]struct {
 		old, new, want *int64
