@@ -142,13 +142,14 @@ func (c *Chatter) Chat(ctx context.Context, req *llmclient.ChatRequest) (*llmcli
 	if c.redactor == nil {
 		return c.inner.Chat(ctx, req)
 	}
-	if err := req.Validate(); err != nil {
-		return nil, err
-	}
+	// Before Validate, so images anywhere, valid or not, get this error.
 	for i := range req.Messages {
 		if len(req.Messages[i].Images) > 0 {
 			return nil, ErrImagesNotDeidentified
 		}
+	}
+	if err := req.Validate(); err != nil {
+		return nil, err
 	}
 	s, err := c.session(ctx)
 	if err != nil {

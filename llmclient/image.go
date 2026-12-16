@@ -63,7 +63,7 @@ func validateImages(images []Image) error {
 func checkImageSizes(images []Image, limit int) error {
 	for i := range images {
 		if n := len(images[i].Data); n > limit {
-			return fmt.Errorf("image %d is %d bytes, over the %d byte limit", i, n, limit)
+			return fmt.Errorf("image %d (%s) is %d bytes, over the %d byte limit", i, images[i].MediaType, n, limit)
 		}
 	}
 	return nil

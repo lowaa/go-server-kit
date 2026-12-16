@@ -42,6 +42,13 @@ func TestChat_RefusesImagesAnywhereInTheConversation(t *testing.T) {
 	require.ErrorIs(t, err, ErrImagesNotDeidentified)
 	assert.Empty(t, inner.sent, "nothing is sent")
 
+	_, err = c.Chat(withPerson(context.Background()), &llmclient.ChatRequest{Messages: []llmclient.Message{
+		{Role: llmclient.RoleUser, Content: "Read the receipt"},
+		{Role: llmclient.RoleAssistant, Content: "Done", Images: []llmclient.Image{{MediaType: "image/gif"}}},
+	}})
+	require.ErrorIs(t, err, ErrImagesNotDeidentified, "even images the request couldn't carry")
+	assert.Empty(t, inner.sent, "nothing is sent")
+
 	resp, err := c.Chat(withPerson(context.Background()), &llmclient.ChatRequest{
 		Messages: []llmclient.Message{{Role: llmclient.RoleUser, Content: firstName + " fell"}}})
 	require.NoError(t, err, "a conversation without images still goes")

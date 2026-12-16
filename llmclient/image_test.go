@@ -277,7 +277,7 @@ func TestImages_RefusedBeforeAnythingIsSent(t *testing.T) {
 		{"data that isn't the media type", Image{MediaType: "image/jpeg", Data: pngWith(0)}, nil,
 			"data is not image/jpeg (it reads as image/png)"},
 		{"over the limit given", Image{MediaType: "image/png", Data: pngWith(100)}, []Option{WithMaxImageBytes(100)},
-			"is 132 bytes, over the 100 byte limit"},
+			"(image/png) is 132 bytes, over the 100 byte limit"},
 		{"over the default limit", Image{MediaType: "image/png", Data: pngWith(DefaultMaxImageBytes)}, nil,
 			"over the 10485760 byte limit"},
 		{"over the default limit, a limit below 1 keeping it", Image{MediaType: "image/png", Data: pngWith(DefaultMaxImageBytes)},
