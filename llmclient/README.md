@@ -1,8 +1,8 @@
 # llmclient
 
 Package `llmclient` asks an LLM for structured JSON -- a system prompt and
-the user's text go in with a JSON Schema, and schema-constrained JSON comes
-back -- and runs one turn at a time of a tool-calling conversation (see Chat
+the user's text (and images, if any) go in with a JSON Schema, and
+schema-constrained JSON comes back -- and runs one turn at a time of a tool-calling conversation (see Chat
 below).
 
 ```sh
@@ -17,7 +17,8 @@ than a change to every caller.
 
 | Name | What it is |
 |---|---|
-| `Request` | One completion: `System` (with `{{name}}` slots filled from `SystemData`), `User`, `SchemaName`, `Schema` |
+| `Request` | One completion: `System` (with `{{name}}` slots filled from `SystemData`), `User`, `Images`, `SchemaName`, `Schema`; `Validate()` checks its images |
+| `Image` | An image shown to the model with the user's text: `MediaType` (`image/jpeg`, `image/png` or `image/webp`) and `Data` (see Images below) |
 | `Completer` | `Complete(ctx, *Request) (json.RawMessage, error)` and `Info()` |
 | `Info` | The provider and model a `Completer` sends every request to, and whether requests are de-identified (`Deidentified`, `Redactor`) -- record it with each result |
 | `UnrestoredError` | A de-identified answer with values still holding tokens; `Blanked()` is the answer with those values null |
@@ -25,10 +26,11 @@ than a change to every caller.
 | `NewOpenRouterCompleter(baseURL, apiKey, model, opts...)` | OpenRouter's strict structured outputs; `DefaultOpenRouterBaseURL` for OpenRouter itself, another base URL for a stand-in speaking the same API (a mock in an e2e stack, say) |
 | `NewOllamaCompleter(host, model, opts...)` | A self-hosted Ollama server's structured outputs (see Ollama below) |
 | `Chatter` | `Chat(ctx, *ChatRequest) (*ChatResponse, error)` and `Info()`: one turn of a conversation, with tools. Both completers implement it |
-| `ChatRequest`, `Message`, `Tool`, `ToolCall` | The conversation so far (user, assistant, tool-result messages), the tools on offer (name, description, JSON Schema parameters), and what the assistant asked for (id, name, JSON arguments) |
+| `ChatRequest`, `Message`, `Tool`, `ToolCall` | The conversation so far (user messages, which may carry `Images`, assistant and tool-result messages), the tools on offer (name, description, JSON Schema parameters), and what the assistant asked for (id, name, JSON arguments) |
 | `ChatResponse` | The assistant's `Message` (text, tool calls, or both), `Usage`, the `Model` the provider reports, `FinishReason`, and `Unrestored` (de-identification, below) |
 | `WithLogHandler(h)` | Where a provider's error responses go, body and all (capped at 4 KiB), at warn level; discarded unless given |
 | `WithDataPolicy(p)`, `DataPolicy`, `StrictDataPolicy(providers...)` | Which of OpenRouter's providers every request may reach: zero data retention, no data collection, an allow-list (see below). The Ollama completer refuses it |
+| `WithMaxImageBytes(n)`, `DefaultMaxImageBytes` | The largest image a request may carry, in bytes before encoding; 10 MiB unless given |
 | `ErrNoProviderForDataPolicy`, `DataPolicyError` | OpenRouter finding no provider that serves the model under the policy |
 
 ```go
@@ -66,6 +68,45 @@ and logged instead, to the handler `WithLogHandler` gives, under the
 caller's context so a trace-aware handler joins it to the caller's log.
 Give it a handler whose records may hold request text: logs that rotate
 away, not a durable store.
+
+## Images
+
+A request can show the model images with the user's text -- a photo of a
+receipt, a scanned form -- and still get schema-constrained JSON back. The
+model must be one that takes images: one that doesn't fails as a
+`ProviderError`.
+
+```go
+completer := llmclient.NewOpenRouterCompleter(llmclient.DefaultOpenRouterBaseURL, apiKey, visionModel,
+	llmclient.WithMaxImageBytes(5<<20)) // optional; 10 MiB by default
+raw, err := completer.Complete(ctx, &llmclient.Request{
+	System:     "Extract the receipt's merchant, date and total from the image.",
+	User:       "Here is my receipt.",
+	Images:     []llmclient.Image{{MediaType: "image/jpeg", Data: photo}},
+	SchemaName: "receipt",
+	Schema:     schema,
+})
+```
+
+In a conversation, a user `Message` carries `Images` the same way; no
+other message may.
+
+- **Checked before anything is sent**: the media type is exactly
+  `image/jpeg`, `image/png` or `image/webp`; the data is not empty, reads
+  as that type (its magic bytes, since Ollama is sent no media type), and
+  is no larger than the completer's limit. Errors name the image and its
+  media type, never its bytes.
+- **OpenRouter**: the user message's content becomes parts, the text first
+  and then an `image_url` part per image with a base64 `data:` URL.
+  Structured outputs and the data policy are sent as without images; a
+  message without images keeps its content a plain string.
+- **Ollama**: images go base64 in the request's `images` (`Complete`, on
+  `/api/generate`) or the user message's `images` (`Chat`).
+- **De-identification refuses images**: an image can't be stripped of the
+  identifiers in it, so `deidentifying`'s completer and chatter return
+  `deidentifying.ErrImagesNotDeidentified` and send nothing (see below).
+- Preparing an image (resizing, rotating, rendering a PDF page) is the
+  caller's: it is sent as given.
 
 ## Chat
 
@@ -208,6 +249,12 @@ if errors.As(err, &unrestored) {
   requests need not know about users,
   and a known value can never be sent as part of one.
 - **Fail closed**: if stripping fails (a detector errors), nothing is sent.
+- **No images**: a request with images (anywhere in a conversation, for
+  `Chat`) is refused with `deidentifying.ErrImagesNotDeidentified`, and
+  nothing is sent: text in an image can't be stripped, so sending it
+  would make `Deidentified: true` untrue. An image the provider may see
+  goes through an unwrapped completer, by the caller's own decision. With
+  `WithoutDeidentification()` images are sent, as everything else is.
 - **Chat** is `deidentifying.NewChat(chatter, opts...)`; see below.
 - **Logs** get one line per request with the number of identifiers of
   each type stripped, never the identifiers.

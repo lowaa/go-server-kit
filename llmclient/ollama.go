@@ -24,9 +24,10 @@ type ollamaGenerator interface {
 // take the same JSON Schema OpenRouter does, and are more lenient about
 // it, so one schema serves both.
 type OllamaCompleter struct {
-	client ollamaGenerator
-	model  string
-	logger *slog.Logger
+	client        ollamaGenerator
+	model         string
+	logger        *slog.Logger
+	maxImageBytes int
 }
 
 var (
@@ -48,14 +49,20 @@ func NewOllamaCompleter(host, model string, opts ...Option) (*OllamaCompleter, e
 }
 
 func newOllamaCompleter(client ollamaGenerator, model string, opts ...Option) *OllamaCompleter {
-	return &OllamaCompleter{client: client, model: model, logger: slog.New(applyOptions(opts).logHandler)}
+	o := applyOptions(opts)
+	return &OllamaCompleter{client: client, model: model, logger: slog.New(o.logHandler), maxImageBytes: o.maxImageBytes}
 }
 
 func (c *OllamaCompleter) Info() Info {
 	return Info{Provider: "ollama", Model: c.model}
 }
 
+// Complete sends in.Images as the request's images, which Ollama shows the
+// model with the prompt.
 func (c *OllamaCompleter) Complete(ctx context.Context, in *Request) (json.RawMessage, error) {
+	if err := checkRequestImages(in, c.maxImageBytes); err != nil {
+		return nil, err
+	}
 	system, err := in.SystemPrompt()
 	if err != nil {
 		return nil, err
@@ -67,6 +74,7 @@ func (c *OllamaCompleter) Complete(ctx context.Context, in *Request) (json.RawMe
 		Prompt: in.User,
 		Stream: &stream,
 		Format: in.Schema,
+		Images: ollamaImages(in.Images),
 	}
 
 	var raw string
@@ -93,6 +101,9 @@ func (c *OllamaCompleter) Complete(ctx context.Context, in *Request) (json.RawMe
 // items).
 func (c *OllamaCompleter) Chat(ctx context.Context, in *ChatRequest) (*ChatResponse, error) {
 	if err := in.Validate(); err != nil {
+		return nil, err
+	}
+	if err := checkChatImageSizes(in.Messages, c.maxImageBytes); err != nil {
 		return nil, err
 	}
 	system, err := in.ChatSystemPrompt()
@@ -182,7 +193,7 @@ func (c *OllamaCompleter) chatRequest(in *ChatRequest, system string) (*ollamaCh
 // toOllamaMessage is m as Ollama's message. toolNames maps the call ids seen
 // so far to their tools' names; m's calls are added to it.
 func toOllamaMessage(m *Message, toolNames map[string]string) (ollamaMessage, error) {
-	out := ollamaMessage{Role: string(m.Role), Content: m.Content}
+	out := ollamaMessage{Role: string(m.Role), Content: m.Content, Images: ollamaImages(m.Images)}
 	for j := range m.ToolCalls {
 		call := &m.ToolCalls[j]
 		toolNames[call.ID] = call.Name
@@ -198,6 +209,16 @@ func toOllamaMessage(m *Message, toolNames map[string]string) (ollamaMessage, er
 		out.ToolName = toolNames[m.ToolCallID]
 	}
 	return out, nil
+}
+
+// ollamaImages is images as Ollama takes them: the bytes alone, which
+// encoding/json sends as base64. Ollama reads the format from the data.
+func ollamaImages(images []Image) [][]byte {
+	var out [][]byte
+	for i := range images {
+		out = append(out, images[i].Data)
+	}
+	return out
 }
 
 // generateError is err from Generate or Chat, as an error that holds none

@@ -26,6 +26,9 @@ type Message struct {
 	// Content is the text of a user or assistant message, or a tool's
 	// result (any text the tool returns; JSON is typical).
 	Content string
+	// Images are shown to the model with a user message's Content. Only a
+	// user message has them.
+	Images []Image
 	// ToolCalls are the tools an assistant message asked for. Content may
 	// be empty then.
 	ToolCalls []ToolCall
@@ -170,10 +173,16 @@ func (l *callLedger) check(i int, m *Message) error {
 	if m.Role != RoleTool && len(l.pending) > 0 {
 		return fmt.Errorf("llmclient: message %d: the assistant's tool calls are not all answered", i)
 	}
+	if m.Role != RoleUser && len(m.Images) > 0 {
+		return fmt.Errorf("llmclient: message %d: only a user message has images", i)
+	}
 	switch m.Role {
 	case RoleUser:
 		if len(m.ToolCalls) > 0 || m.ToolCallID != "" {
 			return fmt.Errorf("llmclient: message %d: a user message has no tool calls", i)
+		}
+		if err := validateImages(m.Images); err != nil {
+			return fmt.Errorf("llmclient: message %d: %w", i, err)
 		}
 		return nil
 	case RoleAssistant:

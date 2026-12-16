@@ -130,7 +130,9 @@ func WithConversation(ctx context.Context, conv *Conversation) context.Context {
 
 // Chat strips the conversation, sends it through the inner Chatter and
 // restores the identifiers in the answer's text and tool call arguments. If
-// stripping fails -- a detector errors, say -- nothing is sent.
+// stripping fails -- a detector errors, say -- nothing is sent, and a
+// conversation with images anywhere in it is refused with
+// ErrImagesNotDeidentified.
 //
 // A token in the answer that can't be restored (the model made it up or
 // mangled it) is left as it is, and where it is goes in ChatResponse.Unrestored:
@@ -142,6 +144,11 @@ func (c *Chatter) Chat(ctx context.Context, req *llmclient.ChatRequest) (*llmcli
 	}
 	if err := req.Validate(); err != nil {
 		return nil, err
+	}
+	for i := range req.Messages {
+		if len(req.Messages[i].Images) > 0 {
+			return nil, ErrImagesNotDeidentified
+		}
 	}
 	s, err := c.session(ctx)
 	if err != nil {
