@@ -110,3 +110,13 @@ func (t *TenantTx) Commit(ctx context.Context) error {
 func (t *TenantTx) Rollback(ctx context.Context) error {
 	return t.tx.Rollback(ctx)
 }
+
+// InTenantTx runs fn in a transaction scoped to tenantID: committed if fn
+// returns nil, rolled back otherwise, as engine.Finish describes.
+func InTenantTx(ctx context.Context, eng engine.Engine, tenantID uuid.UUID, fn func(*TenantTx) error) error {
+	tx, err := NewTenantTx(ctx, eng, tenantID)
+	if err != nil {
+		return err
+	}
+	return engine.Finish(ctx, tx, fn)
+}
