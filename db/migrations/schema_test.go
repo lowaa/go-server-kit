@@ -51,9 +51,20 @@ func TestLatest(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, uint(2), v)
 
-	v, err = migrations.Latest(fstest.MapFS{migrations.LatestFileName: {Data: []byte("000042_x\n")}})
+	v, err = migrations.Latest(fstest.MapFS{
+		"000042_x.go":             {},
+		migrations.LatestFileName: {Data: []byte("000042_x\n")},
+	})
 	require.NoError(t, err)
-	assert.Equal(t, uint(42), v)
+	assert.Equal(t, uint(42), v, "a Go migration counts too")
+}
+
+// latestFS is a set of one migration, 000001_a, with LATEST holding latest.
+func latestFS(latest string) fstest.MapFS {
+	return fstest.MapFS{
+		"000001_a.sql":            {},
+		migrations.LatestFileName: {Data: []byte(latest)},
+	}
 }
 
 func TestLatestInAMalformedSet(t *testing.T) {
@@ -61,9 +72,11 @@ func TestLatestInAMalformedSet(t *testing.T) {
 		fsys fs.FS
 		want string
 	}{
-		"no LATEST":         {fstest.MapFS{}, "migrations: latest: open LATEST"},
-		"LATEST not a name": {fstest.MapFS{"LATEST": {Data: []byte("first_migration\n")}}, `migrations: latest: LATEST does not name a migration ("first_migration\n")`},
-		"LATEST empty":      {fstest.MapFS{"LATEST": {Data: nil}}, `migrations: latest: LATEST does not name a migration ("")`},
+		"no LATEST":             {fstest.MapFS{}, "migrations: latest: open LATEST"},
+		"LATEST not a name":     {latestFS("first_migration\n"), `migrations: latest: LATEST does not name a migration in the set ("first_migration\n")`},
+		"LATEST a bare version": {latestFS("000001\n"), `("000001\n")`},
+		"LATEST empty":          {latestFS(""), `("")`},
+		"LATEST not in the set": {latestFS("000002_b\n"), `("000002_b\n")`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := migrations.Latest(tc.fsys)

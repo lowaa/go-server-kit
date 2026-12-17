@@ -12,19 +12,33 @@ import (
 
 // Latest is the version of the newest migration in migrationsFS, read from
 // its LATEST file (LatestFileName): the version a database must be at for
-// a binary embedding migrationsFS to run against it.
+// a binary embedding migrationsFS to run against it. LATEST must name a
+// migration in the set; that it names the highest is SequenceLint's check,
+// which runs as a test rather than at every start.
 func Latest(migrationsFS fs.FS) (uint, error) {
 	raw, err := fs.ReadFile(migrationsFS, LatestFileName)
 	if err != nil {
 		return 0, fmt.Errorf("migrations: latest: %w", err)
 	}
-	// LATEST names a migration ("000002_widgets"); its prefix is the version.
-	prefix, _, _ := strings.Cut(strings.TrimSpace(string(raw)), "_")
-	v, err := strconv.ParseUint(prefix, 10, 32)
-	if err != nil {
-		return 0, fmt.Errorf("migrations: latest: %s does not name a migration (%q): %w", LatestFileName, raw, err)
+	name := strings.TrimSpace(string(raw))
+	if !hasMigration(migrationsFS, name) {
+		return 0, fmt.Errorf("migrations: latest: %s does not name a migration in the set (%q)", LatestFileName, raw)
 	}
+	// A well-formed name starts with six digits, which always parse.
+	v, _ := strconv.ParseUint(name[:6], 10, 32)
 	return uint(v), nil
+}
+
+func hasMigration(fsys fs.FS, name string) bool {
+	for _, ext := range []string{".sql", ".go"} {
+		if !migrationFileRe.MatchString(name + ext) {
+			return false
+		}
+		if _, err := fs.Stat(fsys, name+ext); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // SchemaMismatchError says a database's schema is not the one a binary was
