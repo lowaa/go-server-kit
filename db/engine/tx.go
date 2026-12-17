@@ -18,7 +18,7 @@ func InTx(ctx context.Context, eng Engine, fn func(Tx) error) error {
 }
 
 // Finish runs fn in tx, which the caller has begun, then commits tx if fn
-// returned nil and rolls it back otherwise. A failed rollback is joined to
+// returned nil and rolls it back otherwise; fn leaves both to Finish. A failed rollback is joined to
 // fn's error rather than replacing it. tx is rolled back too if fn panics
 // or exits its goroutine (t.FailNow in a test): a transaction left open
 // keeps its pooled connection checked out for good, and something above

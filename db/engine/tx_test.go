@@ -137,7 +137,7 @@ func TestInTxRollsBackWhenFnExitsItsGoroutine(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		_ = engine.InTx(ctx, tbl.app, func(tx engine.Tx) error {
-			require.NoError(t, tbl.insert(ctx, tx, 1))
+			assert.NoError(t, tbl.insert(ctx, tx, 1)) // FailNow belongs to the test's goroutine
 			runtime.Goexit()
 			return nil
 		})
