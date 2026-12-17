@@ -2,6 +2,7 @@ package tenancy_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 
@@ -260,4 +261,67 @@ func TestTenantTxReportsItsTenantAndQueriesUnderRLS(t *testing.T) {
 	require.NoError(t, rows.Err())
 	assert.Equal(t, []uuid.UUID{accountA}, ids)
 	assert.NotContains(t, ids, accountB)
+}
+
+func TestInTenantTxSeesOnlyItsTenantsRows(t *testing.T) {
+	ctx := context.Background()
+	eng := newEngine(t)
+	tenantA, tenantB := uuid.New(), uuid.New()
+	seedAccount(t, eng, tenantA)
+	seedAccount(t, eng, tenantB)
+	seedAccount(t, eng, tenantB)
+
+	require.NoError(t, tenancy.InTenantTx(ctx, eng, tenantA, func(tx *tenancy.TenantTx) error {
+		assert.Equal(t, tenantA, tx.TenantID())
+		assert.Equal(t, 1, countAccounts(t, tx))
+		return nil
+	}))
+	require.NoError(t, tenancy.InTenantTx(ctx, eng, tenantB, func(tx *tenancy.TenantTx) error {
+		assert.Equal(t, 2, countAccounts(t, tx))
+		return nil
+	}))
+}
+
+func TestInTenantTxCommitsOrRollsBack(t *testing.T) {
+	ctx := context.Background()
+	eng := newEngine(t)
+	tenant := uuid.New()
+	insert := func(tx *tenancy.TenantTx) error {
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO accounts (id, tenant_id, name, currency_code) VALUES ($1, $2, 'in tenant tx', 'USD')`,
+			uuid.New(), tenant)
+		return err
+	}
+	count := func() int {
+		var n int
+		require.NoError(t, tenancy.InTenantTx(ctx, eng, tenant, func(tx *tenancy.TenantTx) error {
+			n = countAccounts(t, tx)
+			return nil
+		}))
+		return n
+	}
+
+	failed := errors.New("failed")
+	assert.ErrorIs(t, tenancy.InTenantTx(ctx, eng, tenant, func(tx *tenancy.TenantTx) error {
+		require.NoError(t, insert(tx))
+		return failed
+	}), failed)
+	assert.Zero(t, count(), "rolled back")
+
+	require.NoError(t, tenancy.InTenantTx(ctx, eng, tenant, insert))
+	assert.Equal(t, 1, count(), "committed")
+}
+
+func TestInTenantTxReportsAFailedBegin(t *testing.T) {
+	ctx := context.Background()
+	eng := newEngine(t)
+	require.NoError(t, eng.Close())
+
+	called := false
+	err := tenancy.InTenantTx(ctx, eng, uuid.New(), func(*tenancy.TenantTx) error {
+		called = true
+		return nil
+	})
+	assert.ErrorContains(t, err, "tenancy: begin tx")
+	assert.False(t, called)
 }

@@ -11,9 +11,9 @@ go get github.com/lowaa/go-server-kit
 
 | Package | |
 |---|---|
-| `engine` | `Engine`, `Querier` and `Tx` over pgx; the only package that imports the driver |
-| `tenancy` | `TenantTx`, a transaction scoped to one tenant through RLS |
-| `migrations` | goose-backed `Up`/`Down`/`Version` over an `fs.FS`, role setup, and the global/tenant lint |
+| `engine` | `Engine`, `Querier` and `Tx` over pgx; the only package that imports the driver. `InTx` runs a function in a transaction, committed on success and rolled back on an error or panic; `Finish` does the same for one begun with options. `CollectRows` scans every row of a query, and `IsNoRows` spots an empty single-row result without importing pgx |
+| `tenancy` | `TenantTx`, a transaction scoped to one tenant through RLS, and `InTenantTx`, `InTx` for one tenant |
+| `migrations` | goose-backed `Up`/`Down`/`Version` over an `fs.FS`, role setup, and the global/tenant lint. `Latest` is the newest migration a set embeds; `CheckSchema` is a side-effect-free start-up check that the database is at exactly that version, failing with a `*SchemaMismatchError` that says whether it is older or newer |
 | `pgerr` | classification of Postgres errors |
 | `dbtest` | the test harness: rollback-only and committed databases, fixtures |
 

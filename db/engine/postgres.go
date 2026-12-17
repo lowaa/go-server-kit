@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -19,6 +20,12 @@ type (
 	Rows   = pgx.Rows
 	Result = pgconn.CommandTag
 )
+
+// IsNoRows reports whether err comes from scanning a single-row query that
+// found no row, so callers needn't import pgx for its sentinel.
+func IsNoRows(err error) bool {
+	return errors.Is(err, pgx.ErrNoRows)
+}
 
 // Postgres is the pgx-backed Engine implementation.
 type Postgres struct {
