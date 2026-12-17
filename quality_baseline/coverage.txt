@@ -20,7 +20,7 @@
 ./db/internal/dbtestutil 82.1
 ./db/internal/demo 75.0
 ./db/internal/migrationgen 81.1
-./db/migrations 87.4
+./db/migrations 87.8
 ./db/pgerr 100.0
 ./db/tenancy 90.5
 ./deidentify 96.4
