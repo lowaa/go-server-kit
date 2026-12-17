@@ -29,6 +29,14 @@ import (
 	"github.com/lowaa/go-server-kit/llmclient"
 )
 
+// ErrImagesNotDeidentified is a request carrying images refused by a
+// de-identifying Completer or Chatter: an image can't be stripped of the
+// identifiers in it (a name on a receipt, a face), so sending it would make
+// Info's Deidentified untrue. Nothing was sent. Send images only through a
+// completer that isn't wrapped, under the caller's own decision that the
+// provider may see them.
+var ErrImagesNotDeidentified = errors.New("deidentifying: request not sent: images can't be de-identified")
+
 // Completer de-identifies every request to the Completer it wraps. It is
 // safe for concurrent use: each Complete call has a session of its own.
 type Completer struct {
@@ -136,10 +144,14 @@ func knownValues(ctx context.Context) []deidentify.KnownValue {
 // the identifiers in the answer. If stripping fails -- a detector errors,
 // say -- nothing is sent. If some values of the answer hold tokens that
 // can't be restored, the error is a *llmclient.UnrestoredError carrying
-// the rest of the answer.
+// the rest of the answer. A request with images is refused with
+// ErrImagesNotDeidentified.
 func (c *Completer) Complete(ctx context.Context, req *llmclient.Request) (json.RawMessage, error) {
 	if c.redactor == nil {
 		return c.inner.Complete(ctx, req)
+	}
+	if len(req.Images) > 0 {
+		return nil, ErrImagesNotDeidentified
 	}
 	s, err := c.redactor.NewSession(knownValues(ctx)...)
 	if err != nil {

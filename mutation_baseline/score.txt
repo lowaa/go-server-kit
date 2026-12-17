@@ -13,7 +13,7 @@
 ./db/cmd/dbtool 100.0
 ./db/internal/migrationgen 91.7
 ./deidentify 82.4
-./llmclient 95.3
+./llmclient 96.0
 ./llmclient/deidentifying 100.0
 ./llmusage 89.5
 ./llmusage/internal/pricegen 91.7

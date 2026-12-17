@@ -63,8 +63,9 @@ func providerCode(raw json.RawMessage) string {
 const maxLoggedBody = 4 << 10
 
 type options struct {
-	logHandler slog.Handler
-	dataPolicy *DataPolicy
+	logHandler    slog.Handler
+	dataPolicy    *DataPolicy
+	maxImageBytes int
 }
 
 // Option configures a Completer's constructor.
@@ -86,8 +87,20 @@ func WithDataPolicy(p *DataPolicy) Option {
 	return func(o *options) { o.dataPolicy = p.clone() }
 }
 
+// WithMaxImageBytes is the largest image, in bytes before encoding, a
+// request may carry; DefaultMaxImageBytes unless given. A request with a
+// larger one is refused before anything is sent. n below 1 keeps the
+// default.
+func WithMaxImageBytes(n int) Option {
+	return func(o *options) {
+		if n > 0 {
+			o.maxImageBytes = n
+		}
+	}
+}
+
 func applyOptions(opts []Option) *options {
-	o := &options{logHandler: slog.DiscardHandler}
+	o := &options{logHandler: slog.DiscardHandler, maxImageBytes: DefaultMaxImageBytes}
 	for _, opt := range opts {
 		opt(o)
 	}

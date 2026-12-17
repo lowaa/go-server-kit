@@ -37,6 +37,52 @@ type openRouterChatMessage struct {
 	Content    *string              `json:"content"`
 	ToolCalls  []openRouterToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string               `json:"tool_call_id,omitempty"`
+	// Parts, when there are any, are sent as the content instead of
+	// Content: a user message with images. A message without them keeps
+	// its content a plain string, as every provider takes it.
+	Parts []openRouterContentPart `json:"-"`
+}
+
+func (m openRouterChatMessage) MarshalJSON() ([]byte, error) {
+	type plain openRouterChatMessage
+	if len(m.Parts) == 0 {
+		return json.Marshal(plain(m))
+	}
+	// The outer Content hides plain's, being less deeply nested.
+	return json.Marshal(struct {
+		plain
+		Content []openRouterContentPart `json:"content"`
+	}{plain(m), m.Parts})
+}
+
+// openRouterContentPart is one part of a message's content: text, or an
+// image given inline as a data URL.
+type openRouterContentPart struct {
+	Type     string              `json:"type"`
+	Text     string              `json:"text,omitempty"`
+	ImageURL *openRouterImageURL `json:"image_url,omitempty"`
+}
+
+type openRouterImageURL struct {
+	URL string `json:"url"`
+}
+
+// openRouterUserMessage is a user message: its text as a plain string, or,
+// with images, its text part first and then a part per image, the order
+// OpenRouter's docs recommend.
+func openRouterUserMessage(text string, images []Image) openRouterChatMessage {
+	m := openRouterChatMessage{Role: string(RoleUser), Content: &text}
+	if len(images) == 0 {
+		return m
+	}
+	if text != "" {
+		m.Parts = append(m.Parts, openRouterContentPart{Type: "text", Text: text})
+	}
+	for i := range images {
+		m.Parts = append(m.Parts, openRouterContentPart{Type: "image_url",
+			ImageURL: &openRouterImageURL{URL: images[i].dataURL()}})
+	}
+	return m
 }
 
 type openRouterTool struct {
@@ -113,12 +159,13 @@ type httpDoer interface {
 // OpenRouterCompleter is the Completer backed by OpenRouter
 // (https://openrouter.ai), or anything speaking its API.
 type OpenRouterCompleter struct {
-	client  httpDoer
-	baseURL string
-	apiKey  string
-	model   string
-	policy  *DataPolicy
-	logger  *slog.Logger
+	client        httpDoer
+	baseURL       string
+	apiKey        string
+	model         string
+	policy        *DataPolicy
+	logger        *slog.Logger
+	maxImageBytes int
 }
 
 var (
@@ -138,14 +185,18 @@ func NewOpenRouterCompleter(baseURL, apiKey, model string, opts ...Option) *Open
 func newOpenRouterCompleter(client httpDoer, baseURL, apiKey, model string, opts ...Option) *OpenRouterCompleter {
 	o := applyOptions(opts)
 	return &OpenRouterCompleter{client: client, baseURL: baseURL, apiKey: apiKey, model: model,
-		policy: o.dataPolicy, logger: slog.New(o.logHandler)}
+		policy: o.dataPolicy, logger: slog.New(o.logHandler), maxImageBytes: o.maxImageBytes}
 }
 
 func (c *OpenRouterCompleter) Info() Info {
 	return Info{Provider: "openrouter", Model: c.model, DataPolicy: c.policy.String()}
 }
 
+// Complete sends in.Images in the user message, after its text.
 func (c *OpenRouterCompleter) Complete(ctx context.Context, in *Request) (json.RawMessage, error) {
+	if err := checkRequestImages(in, c.maxImageBytes); err != nil {
+		return nil, err
+	}
 	system, err := in.SystemPrompt()
 	if err != nil {
 		return nil, err
@@ -158,7 +209,7 @@ func (c *OpenRouterCompleter) Complete(ctx context.Context, in *Request) (json.R
 		Model: c.model,
 		Messages: []openRouterChatMessage{
 			{Role: "system", Content: &system},
-			{Role: "user", Content: &in.User},
+			openRouterUserMessage(in.User, in.Images),
 		},
 		ResponseFormat: &openRouterResponseFormat{
 			Type: "json_schema",
@@ -185,6 +236,9 @@ func (c *OpenRouterCompleter) Complete(ctx context.Context, in *Request) (json.R
 // silently dropped and the model answer without them.
 func (c *OpenRouterCompleter) Chat(ctx context.Context, in *ChatRequest) (*ChatResponse, error) {
 	if err := in.Validate(); err != nil {
+		return nil, err
+	}
+	if err := checkChatImageSizes(in.Messages, c.maxImageBytes); err != nil {
 		return nil, err
 	}
 	system, err := in.ChatSystemPrompt()
@@ -239,6 +293,9 @@ func (c *OpenRouterCompleter) Chat(ctx context.Context, in *ChatRequest) (*ChatR
 }
 
 func toOpenRouterMessage(m *Message) openRouterChatMessage {
+	if m.Role == RoleUser {
+		return openRouterUserMessage(m.Content, m.Images)
+	}
 	out := openRouterChatMessage{Role: string(m.Role), ToolCallID: m.ToolCallID}
 	if m.Content != "" || len(m.ToolCalls) == 0 {
 		out.Content = &m.Content

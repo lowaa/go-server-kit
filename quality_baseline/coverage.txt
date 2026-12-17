@@ -24,8 +24,8 @@
 ./db/pgerr 100.0
 ./db/tenancy 82.4
 ./deidentify 96.4
-./llmclient 97.4
-./llmclient/deidentifying 95.2
+./llmclient 97.7
+./llmclient/deidentifying 95.3
 ./llmusage 98.2
 ./llmusage/cmd/genprices 66.7
 ./llmusage/internal/pricegen 96.5

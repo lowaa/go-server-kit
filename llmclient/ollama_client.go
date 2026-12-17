@@ -27,6 +27,7 @@ type ollamaGenerateRequest struct {
 	Template string          `json:"template"`
 	Stream   *bool           `json:"stream,omitempty"`
 	Format   json.RawMessage `json:"format,omitempty"`
+	Images   [][]byte        `json:"images,omitempty"`
 	Options  map[string]any  `json:"options"`
 }
 
@@ -41,6 +42,7 @@ type ollamaChatRequest struct {
 type ollamaMessage struct {
 	Role       string           `json:"role"`
 	Content    string           `json:"content"`
+	Images     [][]byte         `json:"images,omitempty"`
 	ToolCalls  []ollamaToolCall `json:"tool_calls,omitempty"`
 	ToolName   string           `json:"tool_name,omitempty"`
 	ToolCallID string           `json:"tool_call_id,omitempty"`

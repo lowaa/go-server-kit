@@ -36,6 +36,10 @@ type Request struct {
 	// instructions say it is only data, as for User.
 	SystemData map[string]string
 	User       string
+	// Images are shown to the model with User, which says what to do with
+	// them. The model must be one that takes images; one that doesn't fails
+	// as a ProviderError.
+	Images []Image
 	// SchemaName names the schema to providers that want one (OpenRouter's
 	// json_schema.name); it carries no meaning of its own.
 	SchemaName string
@@ -71,6 +75,16 @@ type Completer interface {
 	// own types and must still validate what they act on.
 	Complete(ctx context.Context, req *Request) (json.RawMessage, error)
 	Info() Info
+}
+
+// Validate checks the request's images are ones every provider can be
+// sent. Each completer also refuses an image over its size limit
+// (WithMaxImageBytes).
+func (r *Request) Validate() error {
+	if err := validateImages(r.Images); err != nil {
+		return fmt.Errorf("llmclient: %w", err)
+	}
+	return nil
 }
 
 var errNotJSON = errors.New("llmclient: model output is not JSON")
