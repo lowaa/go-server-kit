@@ -119,7 +119,8 @@ func TestSecurityHeadersCheckTheUnmatchedRoute(t *testing.T) {
 }
 
 func TestHSTSIsNotRequiredOverPlainHTTP(t *testing.T) {
-	r := sectest.CheckSecurityHeaders(kitApp(false), &sectest.HeaderOptions{})
+	r := sectest.CheckSecurityHeaders(kitApp(false), nil)
+	assert.Empty(t, failedNames(r))
 	for _, c := range r.Checks() {
 		assert.NotContains(t, c.Guarantee, "Strict-Transport-Security")
 	}

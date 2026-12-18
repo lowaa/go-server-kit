@@ -33,10 +33,14 @@ type HeaderOptions struct {
 // script source; framing refused (CSP frame-ancestors, or
 // X-Frame-Options); X-Content-Type-Options nosniff; a Referrer-Policy
 // that never sends a path cross-origin nor anything over a downgrade; and
-// under TLS, HSTS for at least MinHSTSMaxAge. It checks properties rather
+// under TLS, HSTS for at least MinHSTSMaxAge. Nil opts checks only the
+// unmatched path, over http. It checks properties rather
 // than web/middleware's exact strings, so an app whose pages need a looser
 // CSP than the kit's API policy still passes while the guarantees hold.
 func CheckSecurityHeaders(h http.Handler, opts *HeaderOptions) *Report {
+	if opts == nil {
+		opts = &HeaderOptions{}
+	}
 	scheme := "http://"
 	if opts.TLS {
 		scheme = "https://"
