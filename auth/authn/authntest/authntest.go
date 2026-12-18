@@ -1,6 +1,8 @@
-// Package authntest builds authn's middleware pieces for other packages'
-// handler tests, which authenticate by bearer token (or not at all) and so
-// never reach the guard's checks; authn's own tests exercise those.
+// Package authntest helps test what sits behind authn. Guard builds the
+// middleware's pieces for handler tests that authenticate by bearer token
+// (or not at all) and so never reach the guard's checks. CheckAuthentication
+// and CheckCSRF check, from an app's own tests, that its routes refuse the
+// sessions and cross-site writes authn is there to refuse.
 package authntest
 
 import (

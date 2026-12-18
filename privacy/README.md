@@ -443,7 +443,7 @@ benefit. If legal review asks for more, it is one column.
   on consent. It is listed in the app's inventory.
 - **Set only when a visitor decides**, never on first visit. Until then
   nothing is stored, and the banner shows.
-- **httpOnly, `SameSite=Lax`, `Secure` when served over https, `Path=/`.**
+- **httpOnly, `SameSite=Lax`, `Secure` (unless `Insecure` is set for local http development), `Path=/`.**
   It is written only by `PUT /api/privacy/consent`, never by script, and
   read by the server. `ConsentProvider` always asks `GET
   /api/privacy/consent`, signed in or not, so the client has one code path.
@@ -1151,8 +1151,8 @@ unavailable.
 Sealed as `v1.<payload>.<mac>`: HMAC-SHA256 under a key derived with
 `auth.DeriveKey(secret, "consent-cookie")`, compared with `hmac.Equal`
 (constant time), nothing parsed before the MAC verifies, unknown fields
-refused. `httpOnly`, `SameSite=Lax`, `Path=/`, and **`Secure` set by the app's
-config with no default**. The expiry is inside the seal and enforced
+refused. `httpOnly`, `SameSite=Lax`, `Path=/`, and **`Secure` unless the app
+sets `Insecure` for local http development**. The expiry is inside the seal and enforced
 server-side (a client can keep a cookie as long as it likes); the lifetime is
 6 months unless configured. Each decision made while signed out carries an
 `unmerged` flag, and only flagged decisions are merged, so a shared browser's

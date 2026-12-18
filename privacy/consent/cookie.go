@@ -79,8 +79,12 @@ type CookieConfig struct {
 	// Secret keys the seal and must be at least 32 bytes. The MAC key is
 	// derived from it under a label of its own.
 	Secret []byte
-	// Secure sets the Secure attribute. There is no default: a deployment
-	// served over https must say true, and only local development says false.
+	// Insecure leaves the Secure attribute off, for local development over
+	// plain http only. The cookie is Secure otherwise, so a deployment that
+	// forgets the setting still never sends it in the clear.
+	Insecure bool
+	// Deprecated: the cookie is Secure unless Insecure is set, and this
+	// field is ignored. Replace Secure: x with Insecure: !x.
 	Secure bool
 	// Lifetime is how long a decision stands before the visitor is asked
 	// again. Zero means DefaultCookieLifetime.
@@ -110,7 +114,7 @@ func NewCookieCodec(cfg *CookieConfig) (*CookieCodec, error) {
 	if lifetime < 0 {
 		return nil, errors.New("consent: the cookie lifetime can't be negative")
 	}
-	return &CookieCodec{name: cfg.Name, key: key, secure: cfg.Secure, lifetime: lifetime}, nil
+	return &CookieCodec{name: cfg.Name, key: key, secure: !cfg.Insecure, lifetime: lifetime}, nil
 }
 
 // Name is the cookie's name.
@@ -193,7 +197,7 @@ func (c *CookieCodec) Decode(value string) (*CookieState, error) {
 }
 
 // HTTPCookie is the Set-Cookie for s: httpOnly, because only the server
-// reads and writes it; SameSite=Lax; Secure as configured. Its Max-Age
+// reads and writes it; SameSite=Lax; Secure unless configured Insecure. Its Max-Age
 // follows s.Expires but isn't what expires the choice: the sealed expiry
 // is, because a client can keep a cookie as long as it likes.
 func (c *CookieCodec) HTTPCookie(s *CookieState, now time.Time) (*http.Cookie, error) {
@@ -205,8 +209,7 @@ func (c *CookieCodec) HTTPCookie(s *CookieState, now time.Time) (*http.Cookie, e
 	if maxAge < 1 {
 		maxAge = 1
 	}
-	// #nosec G124 -- Secure comes from the app's config: callers must set it true when served over https; the zero value (false) is for local http development
-	// (making it secure by default is a separate follow-up)
+	// #nosec G124 -- Secure by default; only an explicit Insecure (local http development) turns it off
 	return &http.Cookie{
 		Name: c.name, Value: v, Path: "/", MaxAge: maxAge,
 		HttpOnly: true, Secure: c.secure, SameSite: http.SameSiteLaxMode,

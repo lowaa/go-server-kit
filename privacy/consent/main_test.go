@@ -85,7 +85,7 @@ func newFixture(t *testing.T) *fixture {
 		caps:  consent.StaticCapabilities{"interaction_recording": true},
 		clock: &clock{now: time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)},
 	}
-	f.codec, err = consent.NewCookieCodec(&consent.CookieConfig{Name: "app_consent", Secret: secret, Secure: true})
+	f.codec, err = consent.NewCookieCodec(&consent.CookieConfig{Name: "app_consent", Secret: secret})
 	require.NoError(t, err)
 	f.svc, err = consent.NewService(&consent.Config{
 		Registry: reg, Capabilities: f.caps, Documents: f.docs, Store: f.store, Cookie: f.codec, Clock: f.clock.Now,

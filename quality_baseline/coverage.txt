@@ -3,9 +3,9 @@
 
 ./auth/audit 100.0
 ./auth/audit/audittest 100.0
-./auth/auth 87.7
+./auth/auth 90.1
 ./auth/authn 98.9
-./auth/authn/authntest 60.0
+./auth/authn/authntest 88.6
 ./auth/clientip 96.0
 ./auth/email 82.4
 ./auth/login 88.8
@@ -15,7 +15,7 @@
 ./clock/clocktest 100.0
 ./db/cmd/dbtool 77.4
 ./db/cmd/demo-api 0.0
-./db/dbtest 75.1
+./db/dbtest 78.6
 ./db/engine 98.7
 ./db/internal/dbtestutil 82.1
 ./db/internal/demo 75.0
@@ -26,7 +26,7 @@
 ./deidentify 96.4
 ./llmclient 97.7
 ./llmclient/deidentifying 95.3
-./llmusage 98.2
+./llmusage 98.4
 ./llmusage/cmd/genprices 66.7
 ./llmusage/internal/pricegen 96.5
 ./llmusage/llmusagetest 96.5
@@ -45,6 +45,7 @@
 ./privacy/retention 92.5
 ./privacy/retention/retentiontest 100.0
 ./privacy/telemetry 96.5
+./sectest 99.2
 ./settings 95.0
 ./settings/pgstore 94.2
 ./settings/settingstest 99.5
@@ -52,4 +53,4 @@
 ./web/httpx 100.0
 ./web/middleware 98.3
 ./web/server 100.0
-total 91.5
+total 91.6
