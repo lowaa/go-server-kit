@@ -2,6 +2,7 @@ package consent_test
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lowaa/go-server-kit/privacy/consent"
+	"github.com/lowaa/go-server-kit/sectest"
 )
 
 func sampleCookie(f *fixture) *consent.CookieState {
@@ -80,6 +82,42 @@ func TestCookieAttributes(t *testing.T) {
 	assert.Equal(t, http.SameSiteLaxMode, ck.SameSite)
 	assert.Equal(t, "/", ck.Path)
 	assert.Equal(t, 3600, ck.MaxAge)
+}
+
+func TestCookieIsSecureByDefault(t *testing.T) {
+	f := newFixture(t)
+	for name, tc := range map[string]struct {
+		cfg  consent.CookieConfig
+		want bool
+	}{
+		"unset":                         {consent.CookieConfig{}, true},
+		"deprecated Secure false":       {consent.CookieConfig{Secure: false}, true},
+		"Insecure for local http":       {consent.CookieConfig{Insecure: true}, false},
+		"Insecure wins over deprecated": {consent.CookieConfig{Insecure: true, Secure: true}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := tc.cfg
+			cfg.Name, cfg.Secret = "c", secret
+			codec, err := consent.NewCookieCodec(&cfg)
+			require.NoError(t, err)
+			ck, err := codec.HTTPCookie(sampleCookie(f), f.clock.Now())
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, ck.Secure)
+		})
+	}
+}
+
+// TestCookieMeetsTheCookieRule is the check an app runs on its consent
+// cookie, against a codec configured with nothing but a name and secret.
+func TestCookieMeetsTheCookieRule(t *testing.T) {
+	f := newFixture(t)
+	codec, err := consent.NewCookieCodec(&consent.CookieConfig{Name: "app_consent", Secret: secret})
+	require.NoError(t, err)
+	ck, err := codec.HTTPCookie(sampleCookie(f), f.clock.Now())
+	require.NoError(t, err)
+	rec := httptest.NewRecorder()
+	http.SetCookie(rec, ck)
+	sectest.AssertCookies(t, rec.Result().Cookies(), &sectest.CookieRule{Name: "app_consent", MaxLifetime: time.Hour})
 }
 
 func TestCookieCodecConfig(t *testing.T) {

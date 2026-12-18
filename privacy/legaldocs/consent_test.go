@@ -24,7 +24,7 @@ func TestAMaterialVersionRepromptsConsent(t *testing.T) {
 
 	reg, err := consent.NewRegistry(consent.Purpose{ID: "analytics", Kind: consent.CookieCategory, Document: k})
 	require.NoError(t, err)
-	codec, err := consent.NewCookieCodec(&consent.CookieConfig{Name: "c", Secret: []byte("0123456789abcdef0123456789abcdef"), Secure: true})
+	codec, err := consent.NewCookieCodec(&consent.CookieConfig{Name: "c", Secret: []byte("0123456789abcdef0123456789abcdef")})
 	require.NoError(t, err)
 	var cs consent.Documents = docs
 	svc, err := consent.NewService(&consent.Config{

@@ -16,7 +16,7 @@ go get github.com/lowaa/go-server-kit
 | `email` | Outbound email behind a small interface: SMTP, log and outbox senders. |
 | `ratelimit` | In-memory token-bucket limits per key, enough for a single replica. |
 
-Test helpers live in `audit/audittest`, `authn/authntest` and `login/logintest`.
+Test helpers live in `audit/audittest`, `authn/authntest` and `login/logintest`. `authn/authntest` also checks an app's routes from its own tests: `CheckAuthentication` that a protected route refuses no session, an expired, tampered, unsigned or refresh token and another secret's token, yet accepts a valid one; `CheckCSRF` that a write refuses a missing, wrong or malformed CSRF token and a request from another origin, yet accepts the right token. `NewCredentials` mints the tokens with `auth.Signer`. Both return a [`sectest`](../sectest/README.md) report.
 
 ## Tests
 

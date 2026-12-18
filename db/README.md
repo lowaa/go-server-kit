@@ -15,7 +15,7 @@ go get github.com/lowaa/go-server-kit
 | `tenancy` | `TenantTx`, a transaction scoped to one tenant through RLS, and `InTenantTx`, `InTx` for one tenant |
 | `migrations` | goose-backed `Up`/`Down`/`Version` over an `fs.FS`, role setup, and the global/tenant lint. `Latest` is the newest migration a set embeds; `CheckSchema` is a side-effect-free start-up check that the database is at exactly that version, failing with a `*SchemaMismatchError` that says whether it is older or newer |
 | `pgerr` | classification of Postgres errors |
-| `dbtest` | the test harness: rollback-only and committed databases, fixtures |
+| `dbtest` | the test harness: rollback-only and committed databases, fixtures, and `CheckTenantIsolation` for an app's own tables |
 
 Tests start Postgres containers, so they need Docker.
 
@@ -417,7 +417,13 @@ transaction, since golang-migrate manages its own transactions internally.
   rows, usable by both modes.
 - **Cross-tenant isolation tests** as their own named category — seed data
   for tenant A, assert tenant B's `TenantTx` returns zero rows, against
-  real RLS policies (Mode A is sufficient here).
+  real RLS policies. This needs Mode B: a row Mode A never commits is
+  invisible to another transaction whatever the policies say.
+  `dbtest.CheckTenantIsolation` (or `AssertTenantIsolation`) does it for an
+  app's own tables: for each, a row one tenant commits must be out of
+  another tenant's reach (read, update, delete, insert in its name) and
+  unreadable with no tenant set, while its owner still sees it. It returns
+  a `sectest.Report` naming each guarantee it checked.
 - **Failure mode coverage**: a test asserting that queries run without
   setting `app.current_tenant` at all return zero rows (proves fail-closed
   default), not just that correct tenant IDs return correct rows.
