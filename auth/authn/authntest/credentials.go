@@ -142,16 +142,19 @@ func (m *minter) keep(err error) {
 	}
 }
 
-// tamperSignature changes the signature's first character, which always
-// changes its first decoded byte (a last character can differ only in
-// padding bits that decode to the same bytes).
+// base64URLAlphabet is the JWT segments' alphabet, in order.
+const base64URLAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+// tamperSignature moves the signature's first character to the next one
+// in the alphabet. A first character's six bits all land in the first
+// decoded byte, so this always changes the signature (a last character can
+// differ only in padding bits that decode to the same bytes). Branch-free,
+// because the signature is random: a branch on its value would run only
+// sometimes.
 func tamperSignature(token string) string {
 	i := strings.LastIndexByte(token, '.') + 1
-	flipped := byte('A')
-	if token[i] == 'A' {
-		flipped = 'B'
-	}
-	return token[:i] + string(flipped) + token[i+1:]
+	next := base64URLAlphabet[(strings.IndexByte(base64URLAlphabet, token[i])+1)%len(base64URLAlphabet)]
+	return token[:i] + string(next) + token[i+1:]
 }
 
 // tamperClaims moves the token into another tenant, keeping the original
