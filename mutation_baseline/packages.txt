@@ -38,3 +38,5 @@
 ./privacy/telemetry
 ./privacy/logpolicy
 ./privacy/otelproxy
+./sectest
+./auth/authn/authntest

@@ -4,6 +4,7 @@
 ./auth/audit 83.3
 ./auth/auth 100.0
 ./auth/authn 90.2
+./auth/authn/authntest 96.3
 ./auth/clientip 100.0
 ./auth/email 95.8
 ./auth/login 81.9
@@ -23,6 +24,7 @@
 ./privacy/logpolicy 82.4
 ./privacy/otelproxy 82.9
 ./privacy/telemetry 91.8
+./sectest 88.7
 ./settings 100.0
 ./web/httpx 100.0
 ./web/middleware 100.0
