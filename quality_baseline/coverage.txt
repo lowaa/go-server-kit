@@ -45,7 +45,7 @@
 ./privacy/retention 92.5
 ./privacy/retention/retentiontest 100.0
 ./privacy/telemetry 96.5
-./sectest 99.2
+./sectest 99.3
 ./settings 95.0
 ./settings/pgstore 94.2
 ./settings/settingstest 99.5
