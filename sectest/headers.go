@@ -123,12 +123,36 @@ func restrictsSources(p csp) bool {
 	if !ok {
 		script = def
 	}
-	return !hasWildcard(script) && !slices.Contains(script, "'unsafe-inline'") && !slices.Contains(script, "'unsafe-eval'")
+	// Script elements and inline handlers each take their own directive
+	// first, so each of the three effective lists must be safe.
+	for _, d := range []string{"script-src", "script-src-elem", "script-src-attr"} {
+		sources, ok := p[d]
+		if !ok {
+			sources = script
+		}
+		if hasWildcard(sources) || slices.Contains(sources, "'unsafe-inline'") || slices.Contains(sources, "'unsafe-eval'") {
+			return false
+		}
+	}
+	return true
 }
 
+// hasWildcard holds for a source that allows any host: "*", a scheme
+// alone ("https:"), or a scheme with a wildcard host ("https://*"). A
+// subdomain wildcard ("*.example.com") stays within one site the app
+// names, so it is allowed.
 func hasWildcard(sources []string) bool {
 	return slices.ContainsFunc(sources, func(s string) bool {
-		return s == "*" || s == "http:" || s == "https:" || s == "data:"
+		if s == "*" || (strings.HasSuffix(s, ":") && !strings.HasPrefix(s, "'")) {
+			return true
+		}
+		_, host, found := strings.Cut(s, "://")
+		if !found {
+			host = s
+		}
+		host, _, _ = strings.Cut(host, "/")
+		host, _, _ = strings.Cut(host, ":")
+		return host == "*"
 	})
 }
 
