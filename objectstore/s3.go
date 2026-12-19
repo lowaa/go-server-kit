@@ -83,7 +83,11 @@ func (s *S3) EnsureBucket(ctx context.Context) error {
 	if err := s.Check(ctx); !errors.Is(err, ErrBucketNotFound) {
 		return err
 	}
-	_, err := s.client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: &s.bucket})
+	in := &s3.CreateBucketInput{Bucket: &s.bucket}
+	if region := s.client.Options().Region; region != "us-east-1" {
+		in.CreateBucketConfiguration = &types.CreateBucketConfiguration{LocationConstraint: types.BucketLocationConstraint(region)}
+	}
+	_, err := s.client.CreateBucket(ctx, in)
 	if code(err) == "BucketAlreadyOwnedByYou" {
 		return s.Check(ctx)
 	}
@@ -103,15 +107,32 @@ func (s *S3) put(ctx context.Context, key string, body io.Reader, size int64, co
 		o.APIOptions = append(o.APIOptions, v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware)
 		o.Retryer = aws.NopRetryer{}
 	})
-	if exclusive && code(err) == "PreconditionFailed" {
-		return ErrExists
+	if exclusive {
+		switch code(err) {
+		case "PreconditionFailed":
+			return ErrExists
+		case "ConditionalRequestConflict":
+			// A simultaneous delete can also conflict. Confirm there is a
+			// winner before callers rely on an object being present.
+			_, check := s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &s.bucket, Key: &key})
+			if check == nil {
+				return ErrExists
+			}
+		}
 	}
 	return bucketError(err)
 }
 
 func (s *S3) get(ctx context.Context, key string) (io.ReadCloser, error) {
 	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &key})
-	if code(err) == "NoSuchKey" {
+	switch code(err) {
+	case "NotFound":
+		// A bodyless 404 doesn't say whether the bucket or key is missing.
+		if check := s.Check(ctx); check != nil {
+			return nil, check
+		}
+		return nil, ErrNotFound
+	case "NoSuchKey":
 		return nil, ErrNotFound
 	}
 	if err != nil {

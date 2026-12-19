@@ -104,9 +104,25 @@ func (l *Local) put(ctx context.Context, key string, body io.Reader, _ int64, _ 
 	}
 	err = dir.Link(tmp, name)
 	if errors.Is(err, fs.ErrExist) {
+		// ErrExists lets a caller rely on a readable object. A directory or
+		// symlink at the destination is an operational failure instead.
+		if err := regularFile(dir, name); err != nil {
+			return err
+		}
 		return ErrExists
 	}
 	return err
+}
+
+func regularFile(dir *os.Root, name string) error {
+	info, err := dir.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fs.ErrInvalid
+	}
+	return nil
 }
 
 func (l *Local) get(_ context.Context, key string) (io.ReadCloser, error) {
@@ -118,15 +134,11 @@ func (l *Local) get(_ context.Context, key string) (io.ReadCloser, error) {
 		return nil, err
 	}
 	defer func() { _ = dir.Close() }()
-	info, err := dir.Lstat(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
+	if err := regularFile(dir, name); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, ErrNotFound
+		}
 		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fs.ErrInvalid
 	}
 	f, err := dir.Open(name)
 	if errors.Is(err, fs.ErrNotExist) {

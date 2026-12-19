@@ -88,6 +88,10 @@ Local writes stage a private file, close it and publish via a hard link
 (create only) or rename (replace). Interrupted processes can leave unlisted
 staging files. S3 streams a single PUT with a known length, using
 `If-None-Match: *` for create only. The service's single PUT limit applies.
+For an ambiguous 404 the adapter checks bucket access. For a conditional
+conflict it checks whether the object exists. If the check cannot confirm
+a winner, the write returns the conflict so the caller can retry with a
+fresh stream.
 A failed source or size mismatch cannot supply the last bytes needed to
 publish. Cancellation or loss of a reply after publication can leave the
 outcome uncertain. Check the stored object before assuming a retry won.
