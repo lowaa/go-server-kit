@@ -15,6 +15,6 @@ permissions:
 
 jobs:
   mutation:
-    uses: lowaa/go-quality/.github/workflows/reusable-mutation.yml@06904f7f6096d2140ea553657bed08b445431139 # v0.1.4
+    uses: lowaa/go-quality/.github/workflows/reusable-mutation.yml@b4674ca9cec2540f89fa3d0814b7eacac8410df5 # v0.2.0
     with:
       packages: ${{ inputs.packages }}
