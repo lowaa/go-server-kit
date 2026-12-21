@@ -38,6 +38,11 @@ type RefusedToken struct {
 	// Guarantee says what the token is, e.g. "an expired token".
 	Guarantee string
 	Token     string
+	// CSRFToken is sent with Token; empty means Credentials.CSRFToken. A
+	// token for another session needs that session's own, or a cookie
+	// write is refused (403) for the mismatch before the session is
+	// looked at.
+	CSRFToken string
 }
 
 // CredentialsConfig says how to mint Credentials the app will verify.
@@ -48,6 +53,11 @@ type CredentialsConfig struct {
 	CSRFSecret []byte
 	// UserID and TenantID name a user the app's verifier accepts.
 	UserID, TenantID uuid.UUID
+	// SessionID is the session every minted token names; empty means a
+	// fresh one. An app that looks sessions up needs a live session's id
+	// here: it would refuse every token under an id it doesn't know,
+	// whatever else was wrong with the token.
+	SessionID string
 	// AccessTTL is the app's access token lifetime; zero means 15 minutes.
 	AccessTTL time.Duration
 	// Now is the app's clock; nil means time.Now.
@@ -78,9 +88,11 @@ func NewCredentials(cfg *CredentialsConfig) (*Credentials, error) {
 	if err != nil {
 		return nil, fmt.Errorf("authntest: csrf tokens: %w", err)
 	}
-	sessionID, err := auth.NewSessionID()
-	if err != nil {
-		return nil, err
+	sessionID := cfg.SessionID
+	if sessionID == "" {
+		if sessionID, err = auth.NewSessionID(); err != nil {
+			return nil, err
+		}
 	}
 	otherSessionID, err := auth.NewSessionID()
 	if err != nil {

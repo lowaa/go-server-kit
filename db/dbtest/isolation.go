@@ -29,6 +29,14 @@ type IsolationTable struct {
 	// table needs, parent rows included. It is called with the owning
 	// tenant's transaction, and with another tenant's, which must refuse it.
 	Insert func(ctx context.Context, q engine.Querier, tenantID uuid.UUID) error
+	// Setup, when set, runs first in every transaction the check opens for
+	// this table, the one with no tenant included: it sets what the table's
+	// policies read besides the tenant, say the acting user. Use a
+	// transaction-local setting (set_config(name, value, true)), as the
+	// owner's transaction commits. It isn't told the tenant: what it sets
+	// should let every tenant in, so that only the tenant policy can keep
+	// them apart. An error is a finding.
+	Setup func(ctx context.Context, q engine.Querier) error
 }
 
 // CheckTenantIsolation checks, against the live schema behind eng, that a
@@ -91,6 +99,9 @@ func (c *isolationCheck) run(ctx context.Context) {
 	c.remove = fmt.Sprintf(`DELETE FROM %q WHERE %q = $1`, c.table.Name, column)
 
 	if err := tenancy.InTenantTx(ctx, c.eng, c.owner, func(tx *tenancy.TenantTx) error {
+		if err := c.setup(ctx, tx); err != nil {
+			return err
+		}
 		return c.table.Insert(ctx, tx, c.owner)
 	}); err != nil {
 		c.add("the owner commits a row", false, "%v", err)
@@ -127,7 +138,22 @@ func (c *isolationCheck) inTenant(ctx context.Context, tenantID uuid.UUID, fn fu
 		return
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := c.setup(ctx, tx); err != nil {
+		c.add("a tenant transaction opens", false, "%v", err)
+		return
+	}
 	fn(tx)
+}
+
+// setup runs the table's Setup, if it has one.
+func (c *isolationCheck) setup(ctx context.Context, q engine.Querier) error {
+	if c.table.Setup == nil {
+		return nil
+	}
+	if err := c.table.Setup(ctx, q); err != nil {
+		return fmt.Errorf("set up the transaction: %w", err)
+	}
+	return nil
 }
 
 func (c *isolationCheck) noTenant(ctx context.Context) {
@@ -137,6 +163,10 @@ func (c *isolationCheck) noTenant(ctx context.Context) {
 		return
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := c.setup(ctx, tx); err != nil {
+		c.add("a transaction opens", false, "%v", err)
+		return
+	}
 	n, err := c.countOwned(ctx, tx)
 	c.add("a transaction with no tenant cannot read it", err == nil && n == 0, "want 0 rows; got %d (%v)", n, err)
 }

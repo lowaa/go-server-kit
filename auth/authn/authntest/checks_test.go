@@ -47,6 +47,8 @@ type appConfig struct {
 	// writesPublic marks the write Public, as if its author forgot it
 	// changes a user's data.
 	writesPublic bool
+	// onWrite runs in the write's handler, once it is let through.
+	onWrite func()
 }
 
 func goodConfig() *appConfig {
@@ -95,7 +97,12 @@ func newApp(cfg *appConfig) http.Handler {
 		writeMarker = authn.Public()
 	}
 	huma.Register(api, huma.Operation{Method: http.MethodPost, Path: "/api/things", Metadata: writeMarker},
-		func(context.Context, *thingInput) (*struct{}, error) { return &struct{}{}, nil })
+		func(context.Context, *thingInput) (*struct{}, error) {
+			if cfg.onWrite != nil {
+				cfg.onWrite()
+			}
+			return &struct{}{}, nil
+		})
 	return mux
 }
 
@@ -303,4 +310,130 @@ func TestRoutesCarryTheirBody(t *testing.T) {
 	assert.Equal(t, seen{`{"name":"x"}`, "application/json"}, got[0])
 	assert.Equal(t, seen{"a=b", "application/x-www-form-urlencoded"}, got[6])
 	assert.Equal(t, seen{"", ""}, got[12])
+}
+
+// sessions is the app's own record of which sessions are live.
+type sessions struct{ live map[string]bool }
+
+func (s *sessions) verify(ctx context.Context, token string) (*authn.User, error) {
+	u, err := verifierFor(signer().ParseAccessToken)(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	if !s.live[u.SessionID] {
+		return nil, errors.New("no such session")
+	}
+	return u, nil
+}
+
+// signOutApp is an app whose every accepted write ends the session it came
+// with, as a sign-out route does.
+func (s *sessions) signOutApp() http.Handler {
+	cfg := goodConfig()
+	var current string
+	cfg.verify = func(ctx context.Context, token string) (*authn.User, error) {
+		u, err := s.verify(ctx, token)
+		if err == nil {
+			current = u.SessionID
+		}
+		return u, err
+	}
+	cfg.onWrite = func() { delete(s.live, current) }
+	return newApp(cfg)
+}
+
+func credentialsFor(t *testing.T, sessionID string) *authntest.Credentials {
+	t.Helper()
+	creds, err := authntest.NewCredentials(&authntest.CredentialsConfig{
+		Secret: secret, UserID: uuid.New(), TenantID: uuid.New(), SessionID: sessionID, AccessTTL: ttl, Now: clock,
+	})
+	require.NoError(t, err)
+	return creds
+}
+
+func TestCredentialsNameTheGivenSession(t *testing.T) {
+	creds := credentialsFor(t, "session-1")
+	tokens, err := auth.NewCSRFTokens(secret)
+	require.NoError(t, err)
+	assert.True(t, tokens.Valid("session-1", creds.CSRFToken))
+	assert.False(t, tokens.Valid("session-1", creds.OtherSessionCSRFToken))
+	for _, tok := range append([]*authntest.RefusedToken{{Guarantee: "valid", Token: creds.Valid}}, creds.Refused...) {
+		var c auth.Claims
+		_, _, err := jwt.NewParser().ParseUnverified(tok.Token, &c)
+		require.NoError(t, err, tok.Guarantee)
+		assert.Equal(t, "session-1", c.SessionID, tok.Guarantee)
+	}
+}
+
+func TestCredentialsMintAFreshSessionByDefault(t *testing.T) {
+	var ids []string
+	for range 2 {
+		claims, err := signer().ParseAccessToken(credentials(t).Valid)
+		require.NoError(t, err)
+		ids = append(ids, claims.SessionID)
+	}
+	assert.NotEmpty(t, ids[0])
+	assert.NotEqual(t, ids[0], ids[1])
+}
+
+// A refused token for another session is sent with its own CSRF token, so
+// a cookie write reaches the session check.
+func TestRefusedTokensCarryTheirOwnCSRFToken(t *testing.T) {
+	s := &sessions{live: map[string]bool{"live": true}}
+	cfg := goodConfig()
+	cfg.verify = s.verify
+	app := appUnderCheck(t, newApp(cfg))
+	app.Credentials = credentialsFor(t, "live")
+	ended := credentialsFor(t, "ended")
+	refused := &authntest.RefusedToken{Guarantee: "a signed-out session", Token: ended.Valid, CSRFToken: ended.CSRFToken}
+	app.Credentials.Refused = append(app.Credentials.Refused, refused)
+	assert.Empty(t, failedNames(authntest.CheckAuthentication(app, me, create)))
+
+	// An app that never looks sessions up lets it through.
+	app.Handler = newApp(goodConfig())
+	r := authntest.CheckAuthentication(app, create)
+	assert.Equal(t, []string{
+		"POST /api/things: refuses a signed-out session (bearer)",
+		"POST /api/things: refuses a signed-out session (cookie)",
+	}, failedNames(r))
+	for _, c := range r.Failed() {
+		assert.Contains(t, c.Detail, "got 204", "accepted, not refused for the CSRF token")
+	}
+}
+
+func TestResetRevivesTheSessionARouteEnds(t *testing.T) {
+	s := &sessions{live: map[string]bool{"live": true}}
+	app := appUnderCheck(t, s.signOutApp())
+	app.Credentials = credentialsFor(t, "live")
+	signOut := *create
+	resets := 0
+	signOut.Reset = func() error {
+		resets++
+		s.live["live"] = true
+		return nil
+	}
+	auths := authntest.CheckAuthentication(app, &signOut, me)
+	assert.Empty(t, failedNames(auths))
+	assert.Equal(t, 1+2*(6+1), resets, "after every request to its route, refused ones included, and no other's")
+	assert.Len(t, auths.Checks(), 2*(1+2*(6+1)), "a reset that works is not a check")
+
+	resets = 0
+	assert.Empty(t, failedNames(authntest.CheckCSRF(app, &signOut)))
+	assert.Equal(t, 6, resets)
+	assert.True(t, s.live["live"])
+
+	// Without it, the session ends at the first accepted request.
+	assert.Equal(t, []string{"POST /api/things: accepts a valid session (bearer)"},
+		failedNames(authntest.CheckAuthentication(app, create)))
+}
+
+func TestAFailedResetIsAFinding(t *testing.T) {
+	route := *create
+	route.Reset = func() error { return errors.New("database is down") }
+	r := authntest.CheckCSRF(appUnderCheck(t, newApp(goodConfig())), &route)
+	require.Len(t, r.Failed(), 6)
+	for _, c := range r.Failed() {
+		assert.Equal(t, "POST /api/things: is reset after a request", c.Guarantee)
+		assert.Contains(t, c.Detail, "database is down")
+	}
 }
