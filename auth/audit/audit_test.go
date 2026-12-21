@@ -55,6 +55,15 @@ func TestAnEventWithoutAMethodIsCountedWithoutOne(t *testing.T) {
 	assert.Equal(t, 0, counter.CountMethod(signIn, "c-1"))
 }
 
+// slog pairs a trailing key with nothing (it logs !BADKEY), so a caller's
+// mistake is a badly shaped line, never a panic.
+func TestAMethodKeyWithoutAValueIsNoMethod(t *testing.T) {
+	counter := audittest.NewCounter()
+	line := record(t, &audit.Config{Counter: counter}, signIn, "user_id", "u-1", "method")
+	assert.Equal(t, "u-1", line["user_id"])
+	assert.Equal(t, 1, counter.Count(signIn))
+}
+
 // Outside a request -- no client address on the context -- an event is
 // still one well-formed line, with the zero address spelled out.
 func TestAnEventWithoutAClientAddress(t *testing.T) {

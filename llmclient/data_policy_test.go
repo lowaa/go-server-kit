@@ -175,3 +175,19 @@ func TestOpenRouter_DataPolicyIsCopied(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"zdr":true,"data_collection":"deny","only":["azure"]}`, string((*got)[0]))
 }
+
+func TestDataPolicy_StringNamesOnlyWhatIsSet(t *testing.T) {
+	for want, p := range map[string]*DataPolicy{
+		"zdr":                  {ZeroDataRetention: true},
+		"data_collection=deny": {DenyDataCollection: true},
+		"only=azure":           {Providers: []string{"azure"}},
+		"none":                 {},
+	} {
+		assert.Equal(t, want, p.String())
+	}
+}
+
+func TestDataPolicy_ProviderSlugLength(t *testing.T) {
+	assert.NoError(t, (&DataPolicy{Providers: []string{strings.Repeat("a", 64)}}).Validate())
+	assert.Error(t, (&DataPolicy{Providers: []string{strings.Repeat("a", 65)}}).Validate())
+}

@@ -94,7 +94,7 @@ func StoreSuite(t *testing.T, newStore func(t *testing.T) llmusage.Store) {
 		s := newStore(t)
 		// A start barrier makes overlap likely, not certain, so several
 		// rounds; against a real database the round trips overlap anyway.
-		for round := 0; round < concurrentRounds; round++ {
+		for range concurrentRounds {
 			concurrentRound(t, s, newKey(t))
 		}
 	})
@@ -160,13 +160,14 @@ func concurrentRound(t *testing.T, s llmusage.Store, key llmusage.TranscriptKey)
 		seenBy[prev] = r.requests
 	}
 	require.Equal(t, 1, firsts, "exactly one upsert sees an empty key")
-	final := upsert(t, s, key, report(ConcurrentUpserts+1))
+	closing := report(ConcurrentUpserts + 1) //nomutant:arithmetic-base only what it finds and leaves behind is checked, so any count does
+	final := upsert(t, s, key, closing)
 	require.Len(t, final, 1)
 	last := final[0].Requests
 	require.Contains(t, submitted, last, "stored is not a submitted report")
 	require.NotContains(t, seenBy, last, "the stored totals were already overwritten")
 	assert.Len(t, seenBy, ConcurrentUpserts-1)
-	assertSame(t, report(ConcurrentUpserts+1), upsert(t, s, key, report(ConcurrentUpserts+1)), "the final report was stored")
+	assertSame(t, closing, upsert(t, s, key, closing), "the final report was stored")
 }
 
 // Sample is a valid record for model whose counts all scale with n, so
@@ -223,23 +224,23 @@ func normalize(records []llmusage.Record) []llmusage.Record {
 		}
 		sort.Slice(r.Tools, func(a, b int) bool {
 			if r.Tools[a].Tool != r.Tools[b].Tool {
-				return r.Tools[a].Tool < r.Tools[b].Tool
+				return r.Tools[a].Tool < r.Tools[b].Tool //nomutant:conditionals-boundary the tools differ here
 			}
-			return r.Tools[a].Command < r.Tools[b].Command
+			return r.Tools[a].Command < r.Tools[b].Command //nomutant:conditionals-boundary a record lists a tool and command once
 		})
 	}
 	sort.Slice(out, func(a, b int) bool {
 		ka, kb := out[a].Key(), out[b].Key()
 		if ka.Provider != kb.Provider {
-			return ka.Provider < kb.Provider
+			return ka.Provider < kb.Provider //nomutant:conditionals-boundary the providers differ here
 		}
 		if ka.Model != kb.Model {
-			return ka.Model < kb.Model
+			return ka.Model < kb.Model //nomutant:conditionals-boundary the models differ here
 		}
 		if ka.Harness != kb.Harness {
-			return ka.Harness < kb.Harness
+			return ka.Harness < kb.Harness //nomutant:conditionals-boundary the harnesses differ here
 		}
-		return ka.BillingMode < kb.BillingMode
+		return ka.BillingMode < kb.BillingMode //nomutant:conditionals-boundary a report has one record a key
 	})
 	if len(out) == 0 {
 		return nil

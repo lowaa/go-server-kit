@@ -164,14 +164,16 @@ func TestEvents_ValuesOfEveryCatalogType(t *testing.T) {
 		event("analytics", "screen_time", str("screen", "dashboard"), intAttr("visible_ms", "1800000")),
 		event("analytics", "filter_used", attr{"key": "has_text", "value": attr{"boolValue": true}}, str("bucket", "6-20")),
 		event("analytics", "filter_used", attr{"key": "has_text", "value": attr{"boolValue": false}}),
+		event("analytics", "screen_time", str("screen", "dashboard"), intAttr("visible_ms", 0)),
 	)
 	_, _, recs := decode(t, res.Body)
-	require.Len(t, recs, 4)
+	require.Len(t, recs, 5)
 	assert.Equal(t, "5000", recs[0].Attributes["visible_ms"])
 	assert.Equal(t, "1800000", recs[1].Attributes["visible_ms"])
 	assert.Equal(t, "true", recs[2].Attributes["has_text"])
 	assert.Equal(t, "6-20", recs[2].Attributes["bucket"])
 	assert.NotContains(t, recs[3].Attributes, "bucket", "an optional attribute may be absent")
+	assert.Equal(t, "0", recs[4].Attributes["visible_ms"])
 }
 
 func TestEvents_CarryNothingButTheCatalog(t *testing.T) {
@@ -264,11 +266,16 @@ func TestEvents_SeverityIsAnOtlpLevelWhateverWasSent(t *testing.T) {
 }
 
 func TestEvents_ARecordWithTooManyAttributesIsDropped(t *testing.T) {
+	// screenView has 4 of its own, so 60 more make the most one may have.
 	var extra []attr
-	for i := 0; i < 70; i++ {
+	for i := range 60 {
 		extra = append(extra, str(fmt.Sprintf("k%d", i), "v"))
 	}
 	res := apply(t, &grants{analytics: true}, screenView(extra...))
+	assert.Equal(t, 1, res.Forwarded)
+	assert.Zero(t, res.DroppedOverLimit)
+
+	res = apply(t, &grants{analytics: true}, screenView(append(extra, str("one", "more"))...))
 	assert.Zero(t, res.Forwarded)
 	assert.Equal(t, 1, res.DroppedOverLimit)
 }
@@ -286,4 +293,18 @@ func TestEvents_ThePolicyHasItsOwnCopyOfTheCatalog(t *testing.T) {
 	res, err := p.Apply(context.Background(), payload(nil, event("analytics", "e", str("a", "ok")), event("analytics", "e", str("a", "evil")), event("analytics", "other")), nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, res.Forwarded, "only what the catalog said when the policy was built")
+}
+
+func TestNew_BoundsAnEnumValuesLength(t *testing.T) {
+	policyWith := func(value string) error {
+		_, err := telemetry.New(&telemetry.Config{ServiceName: "s", SessionID: regexp.MustCompile(`^[0-9a-f]{32}$`), Consented: map[string]*telemetry.ConsentedTier{
+			"analytics": {
+				Events:  telemetry.EventSpecs{"e": {"a": {Type: "enum", Values: []string{value}}}},
+				Granted: func(context.Context) bool { return true },
+			},
+		}})
+		return err
+	}
+	assert.NoError(t, policyWith(strings.Repeat("v", 128)))
+	assert.Error(t, policyWith(strings.Repeat("v", 129)))
 }

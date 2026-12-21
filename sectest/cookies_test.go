@@ -95,7 +95,7 @@ func TestCookieExpiresIsMeasuredFromNow(t *testing.T) {
 	c.Expires = now.Add(30 * time.Minute)
 	assert.Empty(t, failedNames(sectest.CheckCookies(setCookies(c), rule)))
 
-	for _, expires := range []time.Time{now.Add(2 * time.Hour), now.Add(-time.Minute)} {
+	for _, expires := range []time.Time{now.Add(2 * time.Hour), now, now.Add(-time.Minute)} {
 		c.Expires = expires
 		assert.Equal(t, []string{"cookie app_session: expiry"}, failedNames(sectest.CheckCookies(setCookies(c), rule)), expires)
 	}

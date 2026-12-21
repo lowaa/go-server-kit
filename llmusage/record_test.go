@@ -2,6 +2,7 @@ package llmusage_test
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +32,14 @@ func TestValidate_ValidRecordWithTools(t *testing.T) {
 		{Tool: "mcp__tickets__ticket_get", Calls: 1},
 	}
 	require.NoError(t, r.Validate())
+}
+
+func TestValidate_AcceptsTheMostToolsARecordMayHave(t *testing.T) {
+	r := llmusagetest.Sample("anthropic", "claude-opus-5-5", 1)
+	for i := range llmusage.MaxToolsPerRecord {
+		r.Tools = append(r.Tools, llmusage.ToolUsage{Tool: "tool" + strconv.Itoa(i)})
+	}
+	assert.NoError(t, r.Validate())
 }
 
 func TestValidate_Mutations(t *testing.T) {

@@ -189,9 +189,9 @@ func hstsMaxAge(header string) int {
 		}
 		n, err := strconv.Atoi(strings.Trim(strings.TrimSpace(value), `"`))
 		if err != nil {
-			return -1
+			return -1 //nomutant:invert-negatives any value under MinHSTSMaxAge fails the same
 		}
 		return n
 	}
-	return -1
+	return -1 //nomutant:invert-negatives any value under MinHSTSMaxAge fails the same
 }

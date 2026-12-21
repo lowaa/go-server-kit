@@ -92,7 +92,7 @@ func nextVersion(dir string) (int, error) {
 		if err != nil {
 			continue
 		}
-		if v > highest {
+		if v > highest { //nomutant:conditionals-boundary an equal version changes nothing
 			highest = v
 		}
 	}

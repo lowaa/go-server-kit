@@ -50,3 +50,7 @@ func TestUsageObserver_NoObserverIsFine(t *testing.T) {
 	_, err := newOllamaCompleter(gen, "llama3.2").Complete(context.Background(), testRequest())
 	require.NoError(t, err)
 }
+
+func TestUsageObserver_ANilObserverIsNone(t *testing.T) {
+	assert.NotPanics(t, func() { ReportUsage(WithUsageObserver(context.Background(), nil), &CallUsage{}) })
+}

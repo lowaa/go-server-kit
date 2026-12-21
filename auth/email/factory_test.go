@@ -1,9 +1,12 @@
 package email
 
 import (
+	"bytes"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNew_SMTPBackend(t *testing.T) {
@@ -24,8 +27,17 @@ func TestNew_UnknownBackendFallsBackToLog(t *testing.T) {
 	assert.IsType(t, LogSender{}, sender)
 }
 
-func TestNew_NilLoggerDefaultsToSlogDefault(t *testing.T) {
-	assert.NotPanics(t, func() {
-		New(&Config{Backend: "log"}, nil)
-	})
+func TestNew_LogsToTheLoggerGivenOrTheDefault(t *testing.T) {
+	var byDefault, given bytes.Buffer
+	before := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(before) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&byDefault, nil)))
+
+	require.NoError(t, New(&Config{Backend: "log"}, nil).Send(t.Context(), "a@example.test", "one", "body"))
+	require.NoError(t, New(&Config{Backend: "log"}, slog.New(slog.NewTextHandler(&given, nil))).
+		Send(t.Context(), "a@example.test", "two", "body"))
+
+	assert.Contains(t, byDefault.String(), "subject=one")
+	assert.NotContains(t, byDefault.String(), "subject=two")
+	assert.Contains(t, given.String(), "subject=two")
 }

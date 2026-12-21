@@ -234,6 +234,7 @@ func TestChatRequest_Validate(t *testing.T) {
 		"empty assistant":       {func(r *ChatRequest) { r.Messages[1].ToolCalls = nil }, "needs text or tool calls"},
 		"call without id":       {func(r *ChatRequest) { r.Messages[1].ToolCalls[0].ID = "" }, "needs an id"},
 		"call args not object":  {func(r *ChatRequest) { r.Messages[1].ToolCalls[0].Arguments = json.RawMessage(`[1]`) }, "not a JSON object"},
+		"call args null":        {func(r *ChatRequest) { r.Messages[1].ToolCalls[0].Arguments = json.RawMessage(`null`) }, "not a JSON object"},
 		"bad tool name":         {func(r *ChatRequest) { r.Tools[0].Name = "get weather" }, "name must be"},
 		// Tools are checked before messages, so a request wrong in both is
 		// reported by its tools.
@@ -264,4 +265,13 @@ func TestChatRequest_Validate(t *testing.T) {
 		})
 	}
 	assert.NoError(t, chatRequest().Validate())
+}
+
+func TestToOpenRouterMessage_ContentIsLeftOutOnlyForBareToolCalls(t *testing.T) {
+	calls := []ToolCall{{ID: "call_1", Name: "get_weather", Arguments: json.RawMessage(`{}`)}}
+	content := func(m *Message) *string { return toOpenRouterMessage(m).Content }
+
+	assert.Equal(t, "looking", *content(&Message{Role: RoleAssistant, Content: "looking", ToolCalls: calls}))
+	assert.Equal(t, "", *content(&Message{Role: RoleTool, ToolCallID: "call_1"}), "an empty tool result is still sent")
+	assert.Nil(t, toOpenRouterMessage(&Message{Role: RoleAssistant, ToolCalls: calls}).Content)
 }

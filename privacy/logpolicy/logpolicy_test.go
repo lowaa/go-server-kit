@@ -47,6 +47,8 @@ func TestTruncatesIPs(t *testing.T) {
 		"[2001:db8:1:2::9]:443":      "2001:db8:1::/48",
 		"::ffff:198.51.100.200":      "198.51.100.0/24",
 		"fe80::1%eth0":               "fe80::/48",
+		"203.0.113.77:http":          "203.0.113.0/24",
+		"localhost:80":               "[invalid-ip]",
 		"not an address":             "[invalid-ip]",
 		"198.51.100.1, 198.51.100.2": "[invalid-ip]",
 	} {
@@ -158,13 +160,20 @@ func TestAppRuleCannotWeakenADefault(t *testing.T) {
 
 func TestDottedAppRuleKeyMatchesItsLastSegment(t *testing.T) {
 	logger, buf := newLogger(t, &Config{Rules: []Rule{{Keys: []string{"user.nickname"}, Action: Drop}}})
-	logger.Info("x", "nickname", "bob", "profile.nickname", "bob")
+	logger.Info("x", "nickname", "bob", "profile.nickname", "bob", ".nickname", "bob")
 	assert.NotContains(t, buf.String(), "bob")
 }
 
 func TestRejectsUnknownAction(t *testing.T) {
-	_, err := New(slog.NewJSONHandler(&bytes.Buffer{}, nil), &Config{Rules: []Rule{{Keys: []string{"k"}, Action: 99}}})
-	assert.Error(t, err)
+	// Zero is a rule whose author left the action out.
+	for _, action := range []Action{-1, 0, RedactQuoted + 1, 99} {
+		_, err := New(slog.DiscardHandler, &Config{Rules: []Rule{{Keys: []string{"k"}, Action: action}}})
+		assert.Error(t, err, action)
+	}
+	for _, action := range []Action{Drop, Hash, TruncateIP, RedactQuoted} {
+		_, err := New(slog.DiscardHandler, &Config{Rules: []Rule{{Keys: []string{"k"}, Action: action}}})
+		assert.NoError(t, err, action)
+	}
 }
 
 func TestEnabledAndMessagePassThrough(t *testing.T) {

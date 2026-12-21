@@ -245,7 +245,7 @@ func stripBatch(ctx context.Context, s *deidentify.Session, texts []string, sche
 		return nil, nil, err
 	}
 	var out packed
-	if err := json.Unmarshal(stripped, &out); err != nil || len(out.Parts) != len(texts) || len(out.Schema) != len(in.Schema) {
+	if err := json.Unmarshal(stripped, &out); err != nil || len(out.Parts) != len(texts) || len(out.Schema) != len(in.Schema) { //nomutant:invert-logical StripJSON keeps the shape, so none of these happens
 		return nil, nil, errors.New("stripped request does not unpack")
 	}
 

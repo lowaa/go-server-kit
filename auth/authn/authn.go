@@ -15,7 +15,7 @@ import "strings"
 // BearerToken pulls the credential out of an Authorization header.
 func BearerToken(header string) string {
 	const prefix = "Bearer "
-	if len(header) < len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
+	if len(header) < len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) { //nomutant:conditionals-boundary a header that is only the prefix has no token either way
 		return ""
 	}
 	return strings.TrimSpace(header[len(prefix):])

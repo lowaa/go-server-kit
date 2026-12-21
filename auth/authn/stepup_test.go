@@ -10,6 +10,7 @@ import (
 )
 
 func TestRequireRecentAuth(t *testing.T) {
+	assert.Equal(t, 10*time.Minute, authn.StepUpMaxAge)
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
 		name     string

@@ -2,6 +2,7 @@ package llmclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -119,6 +120,18 @@ func TestOpenRouterCompleter_ProviderErrors(t *testing.T) {
 			want:   &ProviderError{Provider: "openrouter", Status: http.StatusBadGateway},
 		},
 		{
+			name:   "an error status with JSON that names no error",
+			status: http.StatusBadGateway,
+			body:   `{"detail":"` + echoed + `"}`,
+			want:   &ProviderError{Provider: "openrouter", Status: http.StatusBadGateway},
+		},
+		{
+			name:   "an error status whose body only partly parses",
+			status: http.StatusBadGateway,
+			body:   `{"error":{"code":"half_read"},"model":5}`,
+			want:   &ProviderError{Provider: "openrouter", Status: http.StatusBadGateway},
+		},
+		{
 			name:   "a 200 carrying an error",
 			status: http.StatusOK,
 			body:   `{"error":{"code":502,"message":"provider rejected: ` + echoed + `"}}`,
@@ -152,6 +165,21 @@ func TestOpenRouterCompleter_ProviderErrors(t *testing.T) {
 		got := attrs(records[0].record)
 		assert.Equal(t, body[:maxLoggedBody], got["body"])
 		assert.Equal(t, true, got["body_truncated"])
+	})
+
+	t.Run("logs a body at the cap whole", func(t *testing.T) {
+		body := strings.Repeat("x", maxLoggedBody)
+		doer := &mockHTTPDoer{}
+		doer.On("Do", mock.Anything).Return(jsonResponse(http.StatusBadRequest, body), nil)
+
+		h := &recordingHandler{}
+		_, err := newOpenRouterCompleter(doer, "https://example.test/v1", "k", "m", WithLogHandler(h)).Complete(context.Background(), testRequest())
+		require.Error(t, err)
+		records := h.all()
+		require.Len(t, records, 1)
+		got := attrs(records[0].record)
+		assert.Equal(t, body, got["body"])
+		assert.Equal(t, false, got["body_truncated"])
 	})
 
 	t.Run("fails the same without a handler", func(t *testing.T) {
@@ -233,5 +261,31 @@ func TestOllamaCompleter_ProviderErrors(t *testing.T) {
 			assert.False(t, errors.As(err, &pe))
 			assert.Empty(t, h.all())
 		})
+	}
+}
+
+func TestProviderError_Text(t *testing.T) {
+	for want, e := range map[string]*ProviderError{
+		"llmclient: p request failed":                             {Provider: "p"},
+		"llmclient: p request failed: status 400":                 {Provider: "p", Status: 400},
+		"llmclient: p request failed: code 502":                   {Provider: "p", Code: "502"},
+		"llmclient: p request failed: status 401: code bad_token": {Provider: "p", Status: 401, Code: "bad_token"},
+	} {
+		assert.Equal(t, want, e.Error())
+	}
+}
+
+func TestProviderCode(t *testing.T) {
+	for raw, want := range map[string]string{
+		`429`:                               "429",
+		`"rate_limited"`:                    "rate_limited",
+		`"two words"`:                       "",
+		strings.Repeat("9", 65):             "",
+		`"` + strings.Repeat("a", 65) + `"`: "",
+		`{}`:                                "",
+		`null`:                              "",
+		``:                                  "",
+	} {
+		assert.Equal(t, want, providerCode(json.RawMessage(raw)), raw)
 	}
 }

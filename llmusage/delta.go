@@ -79,9 +79,9 @@ func deltaTools(old, new []ToolUsage) []ToolUsage {
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Tool != out[j].Tool {
-			return out[i].Tool < out[j].Tool
+			return out[i].Tool < out[j].Tool //nomutant:conditionals-boundary the tools differ here
 		}
-		return out[i].Command < out[j].Command
+		return out[i].Command < out[j].Command //nomutant:conditionals-boundary no two entries share both tool and command
 	})
 	return out
 }

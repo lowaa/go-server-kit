@@ -148,6 +148,7 @@ func TestCheckConfigKeys(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "NEWLLM_API_KEY")
 		assert.Contains(t, err.Error(), "NEWLLM_BASE_URL")
+		assert.Less(t, strings.Index(err.Error(), "NEWLLM_API_KEY"), strings.Index(err.Error(), "NEWLLM_BASE_URL"), "problems are sorted")
 	})
 
 	t.Run("fails on a listed key the config dropped", func(t *testing.T) {
@@ -171,11 +172,12 @@ func TestConfigKeysFromSource(t *testing.T) {
 		"SMTP_HOST", "x"},
 	// a comment between rows
 	{"smtp-host", "SMTP_HOST", ""},
+	{"smtp-port", "SMTP_PORT"},
 }
 var other = []string{"NOT_A_KEY"}`
 		keys, err := inventory.ConfigKeysFromSource([]byte(src))
 		require.NoError(t, err)
-		assert.Equal(t, []string{"DATABASE_URL", "SMTP_HOST"}, keys)
+		assert.Equal(t, []string{"DATABASE_URL", "SMTP_HOST", "SMTP_PORT"}, keys)
 	})
 
 	t.Run("reads a []KeySpec table of keyed rows", func(t *testing.T) {
@@ -206,6 +208,11 @@ var flagSpecs = []flagSpec{
 }`))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "string literal")
+	})
+
+	t.Run("refuses a literal that isn't an env var's name", func(t *testing.T) {
+		_, err := inventory.ConfigKeysFromSource([]byte(header + `var flagSpecs = []flagSpec{{"smtp-host", "smtp-host", ""}}`))
+		require.Error(t, err)
 	})
 
 	t.Run("refuses a row that isn't a literal row", func(t *testing.T) {
@@ -271,13 +278,14 @@ func TestUnknownFragment(t *testing.T) {
 func TestParsePeriod(t *testing.T) {
 	for in, want := range map[string]time.Duration{
 		"90m": 90 * time.Minute, "36h": 36 * time.Hour, "14d": 14 * 24 * time.Hour,
-		"2w": 14 * 24 * time.Hour, "12mo": 360 * 24 * time.Hour, "6y": 6 * 365 * 24 * time.Hour,
+		"153722867m": 153722867 * time.Minute, // the most a Duration holds
+		"2w":         14 * 24 * time.Hour, "12mo": 360 * 24 * time.Hour, "6y": 6 * 365 * 24 * time.Hour,
 	} {
 		got, ok := inventory.ParsePeriod(in)
 		assert.True(t, ok, in)
 		assert.Equal(t, want, got, in)
 	}
-	for _, in := range []string{"", "0d", "d", "indefinite", "unknown", "TODO-LEGAL", "-1d", "1.5d", "7days"} {
+	for _, in := range []string{"", "0d", "d", "indefinite", "unknown", "TODO-LEGAL", "-1d", "1.5d", "7days", "153722868m", "99999999999999999999d"} {
 		_, ok := inventory.ParsePeriod(in)
 		assert.False(t, ok, in)
 	}
@@ -341,4 +349,39 @@ func TestUnresolvedIsEmptyOnlyWhenTheTextShowsNoPlaceholder(t *testing.T) {
 			check(t, inv)
 		})
 	}
+}
+
+func TestCheckEnforcedPeriods(t *testing.T) {
+	inv := &inventory.Inventory{RetentionClasses: []inventory.RetentionClass{
+		{ID: "logs", Period: "14d"}, {ID: "accounts", Period: "indefinite"},
+	}}
+	assert.NoError(t, inv.CheckEnforcedPeriods(nil))
+	assert.NoError(t, inv.CheckEnforcedPeriods(map[string]time.Duration{"logs": 14 * 24 * time.Hour}))
+	for want, enforced := range map[string]map[string]time.Duration{
+		`"logs" is enforced as 24h0m0s in code but the inventory says 14d`:                          {"logs": 24 * time.Hour},
+		`"accounts" is enforced as 24h0m0s in code but its period in the inventory is "indefinite"`: {"accounts": 24 * time.Hour},
+		`retention class "ghost", which is not in the inventory`:                                    {"ghost": time.Hour},
+	} {
+		assert.ErrorContains(t, inv.CheckEnforcedPeriods(enforced), want)
+	}
+}
+
+// Both words are unresolved periods: neither may count as settled.
+func TestUnresolvedListsAPeriodNotYetDecided(t *testing.T) {
+	for _, period := range []string{inventory.TodoLegal, inventory.Unknown} {
+		inv := loadSynthetic(t)
+		inv.RetentionClasses[0].Period = period
+		assert.Contains(t, inventory.NewFragments(inv).Unresolved(inventory.FragmentRetention),
+			"retention class "+inv.RetentionClasses[0].ID+": period", period)
+	}
+}
+
+func TestLoadBoundsTheFile(t *testing.T) {
+	const max = 4 << 20
+	src := syntheticYAML(t) + "\n#"
+	src += strings.Repeat("x", max-len(src))
+	_, err := inventory.Load([]byte(src))
+	require.NoError(t, err)
+	_, err = inventory.Load([]byte(src + "x"))
+	assert.ErrorContains(t, err, "file is over")
 }

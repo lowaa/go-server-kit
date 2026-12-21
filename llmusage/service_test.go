@@ -83,6 +83,7 @@ func TestService_DeltaAppliedOnce(t *testing.T) {
 
 	f.ingest(t, "t2", opus(2))
 	assert.Equal(t, 7.0, f.requests(), "another transcript counts on its own")
+	assert.Empty(t, f.logs.String(), "nothing went wrong, so nothing is logged")
 }
 
 func TestService_ShrinkingTotalsAddNothing(t *testing.T) {
@@ -184,8 +185,29 @@ func TestService_UnknownModelIsCountedAsUnpriced(t *testing.T) {
 }
 
 func TestNewService_RequiresEveryOption(t *testing.T) {
-	_, err := llmusage.NewService(&llmusage.Options{Store: llmusagetest.NewMemStore()})
+	collector, _ := newMetrics(t)
+	complete := func() *llmusage.Options {
+		return &llmusage.Options{
+			Store: llmusagetest.NewMemStore(), Collector: collector, Pricer: testPrices,
+			Logger: slog.New(slog.DiscardHandler),
+		}
+	}
+	_, err := llmusage.NewService(complete())
+	require.NoError(t, err)
+	_, err = llmusage.NewService(nil)
 	assert.Error(t, err)
+
+	for name, leaveOut := range map[string]func(*llmusage.Options){
+		"store":     func(o *llmusage.Options) { o.Store = nil },
+		"collector": func(o *llmusage.Options) { o.Collector = nil },
+		"pricer":    func(o *llmusage.Options) { o.Pricer = nil },
+		"logger":    func(o *llmusage.Options) { o.Logger = nil },
+	} {
+		opts := complete()
+		leaveOut(opts)
+		_, err := llmusage.NewService(opts)
+		assert.Error(t, err, name)
+	}
 }
 
 func TestService_ModelDroppedFromPriceTableStillCounts(t *testing.T) {

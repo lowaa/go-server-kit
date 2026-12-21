@@ -122,6 +122,58 @@ func TestDelta_Shrink(t *testing.T) {
 	})
 }
 
+// Vanished tools come out of a map, so only the sort gives them an order.
+func TestDelta_ToolsAreSortedAndVanishedOnesNegated(t *testing.T) {
+	old := withTools(llmusagetest.Sample("anthropic", "claude-opus-5-5", 1),
+		llmusage.ToolUsage{Tool: "Write", Calls: 1},
+		llmusage.ToolUsage{Tool: "Bash", Command: "ls", Calls: 2, Errors: 3, DurationMs: 4, ResultBytes: 5},
+		llmusage.ToolUsage{Tool: "Bash", Command: "cat", Calls: 6},
+		llmusage.ToolUsage{Tool: "Read", Calls: 7},
+		llmusage.ToolUsage{Tool: "Bash", Command: "awk", Calls: 8})
+	d, err := llmusage.Delta(old, llmusagetest.Sample("anthropic", "claude-opus-5-5", 1))
+	require.NoError(t, err)
+	assert.Equal(t, []llmusage.ToolUsage{
+		{Tool: "Bash", Command: "awk", Calls: -8},
+		{Tool: "Bash", Command: "cat", Calls: -6},
+		{Tool: "Bash", Command: "ls", Calls: -2, Errors: -3, DurationMs: -4, ResultBytes: -5},
+		{Tool: "Read", Calls: -7},
+		{Tool: "Write", Calls: -1},
+	}, d.Tools)
+}
+
+// Any one count or cost going down is a shrink, and any one that isn't
+// nought is a delta to add, whatever the others say.
+func TestDelta_EachFieldAloneDecides(t *testing.T) {
+	fields := map[string]func(r *llmusage.Record, v int64){
+		"requests":           func(r *llmusage.Record, v int64) { r.Requests = v },
+		"input tokens":       func(r *llmusage.Record, v int64) { r.InputTokens = v },
+		"output tokens":      func(r *llmusage.Record, v int64) { r.OutputTokens = v },
+		"cache read tokens":  func(r *llmusage.Record, v int64) { r.CacheReadTokens = v },
+		"cache write tokens": func(r *llmusage.Record, v int64) { r.CacheWriteTokens = v },
+		"reasoning tokens":   func(r *llmusage.Record, v int64) { r.ReasoningTokens = v },
+		"reported cost":      func(r *llmusage.Record, v int64) { r.ReportedCostMicros = &v },
+		"estimated cost":     func(r *llmusage.Record, v int64) { r.EstimatedCostMicros = &v },
+		"tool calls":         func(r *llmusage.Record, v int64) { r.Tools = []llmusage.ToolUsage{{Tool: "Read", Calls: v}} },
+		"tool errors":        func(r *llmusage.Record, v int64) { r.Tools = []llmusage.ToolUsage{{Tool: "Read", Errors: v}} },
+		"tool duration":      func(r *llmusage.Record, v int64) { r.Tools = []llmusage.ToolUsage{{Tool: "Read", DurationMs: v}} },
+		"tool result bytes":  func(r *llmusage.Record, v int64) { r.Tools = []llmusage.ToolUsage{{Tool: "Read", ResultBytes: v}} },
+	}
+	for name, set := range fields {
+		t.Run(name, func(t *testing.T) {
+			for _, tc := range []struct {
+				value  int64
+				shrank bool
+			}{{-1, true}, {1, false}, {0, false}} {
+				d := &llmusage.Record{}
+				set(d, tc.value)
+				assert.Equal(t, tc.shrank, d.Shrank(), "Shrank with %d", tc.value)
+				// Delta leaves unchanged tools out, so a listed one is a change.
+				assert.Equal(t, tc.value == 0 && len(d.Tools) == 0, d.IsZero(), "IsZero with %d", tc.value)
+			}
+		})
+	}
+}
+
 func TestDelta_KeyMismatch(t *testing.T) {
 	_, err := llmusage.Delta(
 		llmusagetest.Sample("anthropic", "claude-opus-5-5", 1),

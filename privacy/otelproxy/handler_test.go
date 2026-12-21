@@ -1,9 +1,11 @@
 package otelproxy_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -91,6 +93,7 @@ type rigOptions struct {
 	maxBody        int64
 	maxForwards    int
 	routes         *otelproxy.Routes
+	logger         slog.Handler
 }
 
 type rig struct {
@@ -124,6 +127,7 @@ func newRig(t *testing.T, o rigOptions) *rig {
 		Limit:          &ratelimit.Config{Name: "otel_proxy", Limit: o.limit, Window: time.Hour, MaxKeys: 100},
 		MaxBodyBytes:   o.maxBody,
 		MaxForwards:    o.maxForwards,
+		Logger:         o.logger,
 		Identify: func(ctx context.Context) *telemetry.Caller {
 			user, _ := ctx.Value(ctxKey(userHeader)).(string)
 			rejected, _ := ctx.Value(ctxKey(rejectedHeader)).(bool)
@@ -326,6 +330,48 @@ func TestLogs_StoreFailureIs502(t *testing.T) {
 	rec := r.post(request{body: payload("x", errorRecord())})
 	assert.Equal(t, http.StatusBadGateway, rec.Code)
 	assert.NotContains(t, rec.Body.String(), r.store.URL, "the store's address is not for callers")
+}
+
+// Only a 2xx says the store took the batch.
+func TestLogs_StoreAnsweringPast2xxIs502(t *testing.T) {
+	for status, want := range map[int]int{http.StatusNoContent: http.StatusNoContent, http.StatusMultipleChoices: http.StatusBadGateway} {
+		r := newRig(t, rigOptions{})
+		r.store.mu.Lock()
+		r.store.status = status
+		r.store.mu.Unlock()
+		assert.Equal(t, want, r.post(request{body: payload("x", errorRecord())}).Code, "store answered %d", status)
+	}
+}
+
+// What the filter removed is logged, as counts, and only when it removed
+// something.
+func TestExports_LogWhatWasFiltered(t *testing.T) {
+	stripped := errorRecord(str("not.allowed", "private"))
+	unknownRoute := goodSpan()
+	unknownRoute["attributes"] = []attr{str("http.request.method", "POST"), str("http.route", "/private")}
+	for name, tc := range map[string]struct {
+		req  request
+		want string
+	}{
+		"clean logs":             {request{body: payload("x", errorRecord())}, ""},
+		"an attribute stripped":  {request{body: payload("x", stripped)}, "stripped_attributes=1"},
+		"a record dropped":       {request{body: payload("x", attr{"severityNumber": 17})}, "dropped_no_tier=1"},
+		"one stripped, one lost": {request{body: payload("x", stripped, attr{"severityNumber": 17})}, "stripped_attributes=1 dropped_no_tier=1"},
+		"clean traces":           {request{path: tracesPath, body: spansPayload(goodSpan())}, ""},
+		"a span dropped":         {request{path: tracesPath, body: spansPayload(unknownRoute)}, "dropped=1 forwarded=0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			r := newRig(t, rigOptions{logger: slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})})
+			require.Equal(t, http.StatusNoContent, r.post(tc.req).Code)
+			if tc.want == "" {
+				assert.Empty(t, logs.String())
+			} else {
+				assert.Contains(t, logs.String(), tc.want)
+			}
+			assert.NotContains(t, logs.String(), "private")
+		})
+	}
 }
 
 func TestLogs_ForwardsAreCapped(t *testing.T) {

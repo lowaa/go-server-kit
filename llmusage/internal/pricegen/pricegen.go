@@ -88,7 +88,7 @@ func Parse(r io.Reader) ([]Entry, error) {
 
 // SortEntries puts entries in the order Version hashes them: by model.
 func SortEntries(entries []Entry) {
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Model < entries[j].Model })
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Model < entries[j].Model }) //nomutant:conditionals-boundary a model is listed once
 }
 
 var microsPerMillionTokens = big.NewRat(1_000_000*1_000_000, 1)

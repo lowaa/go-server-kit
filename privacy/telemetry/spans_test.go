@@ -313,3 +313,37 @@ func TestSpans_ResultCounts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, res.Body, "with no route known, no span is")
 }
+
+func TestSpans_BoundsOfTimesAndStatus(t *testing.T) {
+	times := func(start, end any) func(map[string]any) {
+		return func(s map[string]any) { s["startTimeUnixNano"], s["endTimeUnixNano"] = start, end }
+	}
+	status := func(code string) func(map[string]any) {
+		return func(s map[string]any) {
+			s["attributes"] = append(s["attributes"].([]any)[:2],
+				map[string]any{"key": "http.response.status_code", "value": map[string]any{"intValue": code}})
+		}
+	}
+	for name, tc := range map[string]struct {
+		edit func(map[string]any)
+		kept bool
+	}{
+		"instant":              {times("1700000000000000000", "1700000000000000000"), true},
+		"exactly an hour":      {times("1700000000000000000", "1700003600000000000"), true},
+		"over an hour":         {times("1700000000000000000", "1700003600000000001"), false},
+		"start isn't a time":   {times("soon", "1000"), false},
+		"end isn't a time":     {times("0", "later"), false},
+		"lowest failure, 400":  {status("400"), true},
+		"below it, 399":        {status("399"), false},
+		"highest failure, 599": {status("599"), true},
+		"above it, 600":        {status("600"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			span := goodSpan()
+			tc.edit(span)
+			doc, err := exportTraces(t, tracesPayload(span))
+			require.NoError(t, err)
+			assert.Equal(t, tc.kept, doc != nil)
+		})
+	}
+}

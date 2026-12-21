@@ -48,6 +48,7 @@ func TestCSRFTokens_NoSessionIDNoToken(t *testing.T) {
 	assert.Empty(t, c.Token(""))
 	assert.False(t, c.Valid("", ""))
 	assert.False(t, c.Valid("", c.Token("x")))
+	assert.False(t, c.Valid("", base64.RawURLEncoding.EncodeToString(c.mac(""))), "not even the empty id's own MAC")
 }
 
 // The token is keyed from a key derived for it, never the raw secret: a

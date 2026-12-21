@@ -125,3 +125,13 @@ func TestUnrestoredError_Error_NamesPathsOnly(t *testing.T) {
 	e := &UnrestoredError{Answer: json.RawMessage(`{"a":"Jane [PERSON_9]"}`), Pointers: []string{"/a"}}
 	assert.Equal(t, "llmclient: answer values still hold tokens: /a", e.Error())
 }
+
+func TestArrayIndex(t *testing.T) {
+	got, err := arrayIndex("2", 3)
+	assert.NoError(t, err)
+	assert.Equal(t, 2, got)
+	for _, key := range []string{"3", "-1", "01", "+1", "x", ""} {
+		_, err := arrayIndex(key, 3)
+		assert.Error(t, err, "%q", key)
+	}
+}

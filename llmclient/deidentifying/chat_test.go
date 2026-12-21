@@ -297,3 +297,11 @@ func TestChat_ABatchDetectorIsAskedOncePerTurn(t *testing.T) {
 	require.Len(t, d.batches, 1)
 	assert.Equal(t, []string{"with Zorblax", "Zorblax said stop", "", "Zorblax", "x", "found Zorblax", "Zorblax"}, d.batches[0])
 }
+
+func TestChat_ANilConversationIsNone(t *testing.T) {
+	inner := &fakeChatter{}
+	_, err := newChatT(t, inner).Chat(WithConversation(context.Background(), nil),
+		&llmclient.ChatRequest{Messages: []llmclient.Message{{Role: llmclient.RoleUser, Content: "mine is " + phone}}})
+	require.NoError(t, err)
+	assert.Equal(t, "mine is [PHONE_1]", inner.last().Messages[0].Content)
+}
