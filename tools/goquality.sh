@@ -2,13 +2,13 @@
 # Runs one of go-quality's scripts on this repo: the version tools/go.mod
 # pins, or a local checkout named by GOQUALITY_DIR when changing both at once.
 #
-#   tools/goquality.sh test|quality|mutation|scan [ARGS...]
+#   tools/goquality.sh test|quality|mutation|scan|health [ARGS...]
 set -euo pipefail
 
 case "${1:-}" in
-  test | quality | mutation | scan) ;;
+  test | quality | mutation | scan | health) ;;
   *)
-    echo "usage: tools/goquality.sh test|quality|mutation|scan [ARGS...]" >&2
+    echo "usage: tools/goquality.sh test|quality|mutation|scan|health [ARGS...]" >&2
     exit 2
     ;;
 esac
