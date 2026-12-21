@@ -422,8 +422,9 @@ transaction, since golang-migrate manages its own transactions internally.
   `dbtest.CheckTenantIsolation` (or `AssertTenantIsolation`) does it for an
   app's own tables: for each, a row one tenant commits must be out of
   another tenant's reach (read, update, delete, insert in its name) and
-  unreadable with no tenant set, while its owner still sees it. It returns
-  a `sectest.Report` naming each guarantee it checked.
+  unreadable with no tenant set, while its owner still sees it. A table
+  whose policies read a second setting sets it in `IsolationTable.Setup`.
+  It returns a `sectest.Report` naming each guarantee it checked.
 - **Failure mode coverage**: a test asserting that queries run without
   setting `app.current_tenant` at all return zero rows (proves fail-closed
   default), not just that correct tenant IDs return correct rows.

@@ -148,3 +148,69 @@ func TestTenantIsolationRefusesAnOddName(t *testing.T) {
 	assert.Len(t, r.Failed(), 2)
 	assert.Len(t, r.Checks(), 2)
 }
+
+// actorTable is a table a restrictive policy also closes to any
+// transaction that names no acting user, as a second setting would.
+func (db *isolationDB) actorTable(t *testing.T, name string, extra ...string) *IsolationTable {
+	t.Helper()
+	return db.createTable(t, name, append(extra,
+		fmt.Sprintf(`CREATE POLICY acting ON %s AS RESTRICTIVE USING (current_setting('app.current_actor', true) = 'pat')`, name))...)
+}
+
+func actAsPat(ctx context.Context, q engine.Querier) error {
+	_, err := q.ExecContext(ctx, `SELECT set_config('app.current_actor', 'pat', true)`)
+	return err
+}
+
+func TestTenantIsolationSetupReachesEveryTransaction(t *testing.T) {
+	db := newIsolationDB(t)
+	table := db.actorTable(t, "acted", `SELECT go_db_apply_tenant_rls('acted')`)
+	assert.Equal(t, []string{"table acted: the owner commits a row"},
+		failedNames(CheckTenantIsolation(db.app, db.owner, db.another, table)), "without the setting even the owner is refused")
+
+	table.Setup = actAsPat
+	r := CheckTenantIsolation(db.app, db.owner, db.another, table)
+	assert.Empty(t, failedNames(r))
+	assert.Len(t, r.Checks(), 6)
+
+	// With no tenant policy, only the second setting is left to refuse
+	// anyone: each transaction that lacked it would pass its check.
+	open := db.actorTable(t, "acted_open", `ALTER TABLE acted_open ENABLE ROW LEVEL SECURITY`,
+		`CREATE POLICY anyone ON acted_open USING (true)`)
+	open.Setup = actAsPat
+	assert.Equal(t, []string{
+		"table acted_open: a transaction with no tenant cannot read it",
+		"table acted_open: another tenant cannot delete it",
+		"table acted_open: another tenant cannot insert a row in its name",
+		"table acted_open: another tenant cannot read it",
+		"table acted_open: another tenant cannot update it",
+	}, failedNames(CheckTenantIsolation(db.app, db.owner, db.another, open)))
+}
+
+func TestTenantIsolationReportsAFailedSetup(t *testing.T) {
+	db := newIsolationDB(t)
+	table := db.createTable(t, "unready", `SELECT go_db_apply_tenant_rls('unready')`)
+	calls := 0
+	table.Setup = func(context.Context, engine.Querier) error {
+		calls++
+		return assert.AnError
+	}
+	r := CheckTenantIsolation(db.app, db.owner, db.another, table)
+	assert.Equal(t, []string{"table unready: the owner commits a row"}, failedNames(r))
+	assert.Equal(t, 1, calls)
+
+	// Once the owner's row is in, every other transaction's failure is a
+	// finding: none may count as the refusal its check looks for.
+	calls = 0
+	table.Setup = func(context.Context, engine.Querier) error {
+		calls++
+		if calls > 1 {
+			return assert.AnError
+		}
+		return nil
+	}
+	r = CheckTenantIsolation(db.app, db.owner, db.another, table)
+	opens := "table unready: a tenant transaction opens"
+	assert.Equal(t, []string{opens, opens, opens, opens, opens, "table unready: a transaction opens"}, failedNames(r))
+	assert.Len(t, r.Checks(), 6)
+}

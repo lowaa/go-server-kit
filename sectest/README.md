@@ -34,6 +34,26 @@ func TestSecurity(t *testing.T) {
 }
 ```
 
+An app that also checks sessions against its own store passes a live one's
+id, so a refusal is about the token and not an unknown session. Its own
+refused sessions carry their own CSRF token, and a route that ends the
+session revives it after each request:
+
+```go
+creds, err := authntest.NewCredentials(&authntest.CredentialsConfig{
+	Secret: jwtSecret, UserID: user, TenantID: tenant, SessionID: live.ID,
+})
+require.NoError(t, err)
+creds.Refused = append(creds.Refused, &authntest.RefusedToken{
+	Guarantee: "a signed-out session", Token: ended.Access, CSRFToken: ended.CSRF,
+})
+signOut := &authntest.Route{Method: "POST", Path: "/api/sign-out", Reset: func() error { return revive(live.ID) }}
+```
+
+A table whose policies read a setting besides the tenant sets it in
+`dbtest.IsolationTable`'s `Setup`, which runs in every transaction the check
+opens.
+
 ## Tests
 
 This library's tests are plain Go and need no Docker: `go test ./sectest/...` from the repo root. The repo's `./test.sh` runs them with everything else, including lint. [`CONTRIBUTING.md`](../CONTRIBUTING.md) has the rest.
