@@ -72,6 +72,14 @@ func TestEstimate_PastTheCostLimitIsUnpriced(t *testing.T) {
 	}
 }
 
+func TestEstimate_AtTheCostLimitIsPriced(t *testing.T) {
+	dearer := pricing.NewTable("v-test", map[string]pricing.Price{"vendor/x": {Input: 1e13}}, nil)
+	r := record("vendor/x", llmusage.MaxCostMicros/1e7, 0, 0, 0, 0)
+	dearer.Estimate(r)
+	assert.Equal(t, ptr(llmusage.MaxCostMicros), r.EstimatedCostMicros)
+	assert.False(t, r.Unpriced)
+}
+
 func TestEstimate_FreeModelIsPricedAtZero(t *testing.T) {
 	r := record("vendor/free", 1000, 1000, 1000, 1000, 0)
 	table.Estimate(r)

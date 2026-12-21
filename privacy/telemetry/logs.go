@@ -642,7 +642,7 @@ func clip(s string, n int) string {
 		return s
 	}
 	cut := n
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
+	for cut > 0 && !utf8.RuneStart(s[cut]) { //nomutant:conditionals-boundary valid UTF-8 starts a rune at 0, so cut stops there anyway
 		cut--
 	}
 	return s[:cut]

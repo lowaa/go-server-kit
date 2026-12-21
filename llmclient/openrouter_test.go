@@ -193,3 +193,21 @@ func TestNewOpenRouterCompleter(t *testing.T) {
 		})
 	}
 }
+
+func TestCostMicros(t *testing.T) {
+	dollars := func(v float64) *float64 { return &v }
+	micros := func(v int64) *int64 { return &v }
+	for _, tc := range []struct {
+		in   *float64
+		want *int64
+	}{
+		{nil, nil},
+		{dollars(0), micros(0)},
+		{dollars(0.0000015), micros(2)},
+		{dollars(1e9), micros(1e15)},
+		{dollars(-0.01), nil},
+		{dollars(1e9 + 1), nil},
+	} {
+		assert.Equal(t, tc.want, costMicros(tc.in))
+	}
+}

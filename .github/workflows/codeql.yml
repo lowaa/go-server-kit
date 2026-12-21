@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   codeql:
-    uses: lowaa/go-quality/.github/workflows/reusable-codeql.yml@06904f7f6096d2140ea553657bed08b445431139 # v0.1.4
+    uses: lowaa/go-quality/.github/workflows/reusable-codeql.yml@646573bdb82aeb749d1219f02de36067cc13abbd # v0.4.0
     permissions:
       contents: read
       security-events: write

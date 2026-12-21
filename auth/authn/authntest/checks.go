@@ -56,7 +56,7 @@ type transport struct {
 
 var transports = []*transport{
 	{name: "cookie", set: func(req *http.Request, app *App, token string) {
-		req.AddCookie(&http.Cookie{Name: app.SessionCookie, Value: token})
+		req.AddCookie(&http.Cookie{Name: app.SessionCookie, Value: token}) // #nosec G124 -- a request's Cookie header carries no attributes
 	}},
 	{name: "bearer", set: func(req *http.Request, _ *App, token string) {
 		req.Header.Set("Authorization", "Bearer "+token)

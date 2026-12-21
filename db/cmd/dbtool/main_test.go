@@ -49,9 +49,26 @@ func TestRunCreateMigrationMissingRequiredFlags(t *testing.T) {
 		{"create-migration"},
 	}
 	for _, args := range cases {
-		if err := run(args); err == nil {
-			t.Errorf("run(%v): want error, got nil", args)
+		// The scaffolder refuses some of these too, less helpfully, so the
+		// error has to be the one that names the flags.
+		if err := run(args); err == nil || !strings.Contains(err.Error(), "-f and -n are both required") {
+			t.Errorf("run(%v): want the error naming the required flags, got %v", args, err)
 		}
+	}
+}
+
+func TestRunCreateMigrationReportsAScaffoldingFailure(t *testing.T) {
+	dir := t.TempDir()
+
+	if err := run([]string{"create-migration", "-f", dir, "-n", "Not Snake Case"}); err == nil {
+		t.Error("run: want error for a name that isn't snake_case, got nil")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read migrations folder: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("a refused migration left %v behind", entries)
 	}
 }
 

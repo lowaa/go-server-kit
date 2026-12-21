@@ -81,6 +81,8 @@ func TestValue_SameComparesTypeAndLiveField(t *testing.T) {
 	assert.False(t, settings.FloatValue(1.5).Same(settings.FloatValue(2)))
 	assert.True(t, settings.FloatValue(1.5).Same(settings.FloatValue(1.5)))
 	assert.True(t, settings.FloatValue(math.NaN()).Same(settings.FloatValue(math.NaN())))
+	assert.False(t, settings.FloatValue(math.NaN()).Same(settings.FloatValue(1)))
+	assert.False(t, settings.FloatValue(1).Same(settings.FloatValue(math.NaN())))
 	assert.True(t, settings.IntValue(3).Same(settings.IntValue(3)))
 	assert.False(t, settings.IntValue(3).Same(settings.IntValue(4)))
 	assert.False(t, settings.StrValue("a").Same(settings.StrValue("b")))

@@ -93,7 +93,7 @@ func joinSorted(what string, problems []error) error {
 	if len(problems) == 0 {
 		return nil
 	}
-	sort.Slice(problems, func(i, j int) bool { return problems[i].Error() < problems[j].Error() })
+	sort.Slice(problems, func(i, j int) bool { return problems[i].Error() < problems[j].Error() }) //nomutant:conditionals-boundary equal messages read the same either way round
 	return fmt.Errorf("%s failed: %w", what, errors.Join(problems...))
 }
 

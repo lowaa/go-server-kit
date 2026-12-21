@@ -338,3 +338,76 @@ func TestApply_OnlyTheFirstAttributesAreScanned(t *testing.T) {
 	assert.NotContains(t, recs[0].Attributes, "http.route")
 	assert.Equal(t, 62+1, res.StrippedAttributes, "62 not allowed, and the one past the cap")
 }
+
+func TestApply_SeverityTextFollowsTheNumber(t *testing.T) {
+	p := newPolicy(t, func(context.Context) bool { return true })
+	want := map[int]string{0: "INFO", 12: "INFO", 13: "WARN", 16: "WARN", 17: "ERROR", 24: "ERROR"}
+	for severity, text := range want {
+		res, err := p.Apply(context.Background(), payload(nil, record(severity, str("privacy.tier", "analytics"))), nil)
+		require.NoError(t, err)
+		_, _, recs := decode(t, res.Body)
+		require.Len(t, recs, 1)
+		assert.Equal(t, text, recs[0].Raw["severityText"], severity)
+	}
+}
+
+// operational applies one operational record with error.type set to value.
+func operational(t *testing.T, value attr) (kept string, res *telemetry.Result) {
+	t.Helper()
+	res, err := newPolicy(t, nil).Apply(context.Background(),
+		payload(nil, record(17, str("privacy.tier", "operational"), attr{"key": "error.type", "value": value})), nil)
+	require.NoError(t, err)
+	_, _, recs := decode(t, res.Body)
+	require.Len(t, recs, 1)
+	return recs[0].Attributes["error.type"], res
+}
+
+func TestApply_OnlyAValueOfOneScalarTypeIsKept(t *testing.T) {
+	for want, value := range map[string]attr{
+		"text": {"stringValue": "text"}, "true": {"boolValue": true}, "1.5": {"doubleValue": 1.5}, "7": {"intValue": "7"},
+	} {
+		kept, res := operational(t, value)
+		assert.Equal(t, want, kept)
+		assert.Zero(t, res.StrippedAttributes, want)
+	}
+	for name, value := range map[string]attr{
+		"none":                {},
+		"string and bool":     {"stringValue": "text", "boolValue": true},
+		"string and double":   {"stringValue": "text", "doubleValue": 1.5},
+		"string beside array": {"stringValue": "text", "arrayValue": attr{"values": []any{}}},
+		"string beside list":  {"stringValue": "text", "kvlistValue": attr{"values": []any{}}},
+		"string beside bytes": {"stringValue": "text", "bytesValue": "AA=="},
+	} {
+		kept, res := operational(t, value)
+		assert.Empty(t, kept, name)
+		assert.Equal(t, 1, res.StrippedAttributes, name)
+	}
+}
+
+func TestApply_ClipsAValueOnARuneBoundary(t *testing.T) {
+	const max = 16 * 1024
+	whole := strings.Repeat("a", max)
+	kept, _ := operational(t, attr{"stringValue": whole})
+	assert.Equal(t, whole, kept)
+
+	// The cap falls on the last byte of a three-byte rune, which goes whole.
+	kept, _ = operational(t, attr{"stringValue": whole[:max-2] + "€" + "tail"})
+	assert.Equal(t, whole[:max-2], kept)
+}
+
+func TestApply_BoundsKeyAndTierLengths(t *testing.T) {
+	longest := strings.Repeat("k", 128)
+	p, err := telemetry.New(&telemetry.Config{ServiceName: "s", OperationalAttributes: []string{longest, longest + "k"}})
+	require.NoError(t, err)
+	res, err := p.Apply(context.Background(), payload(nil,
+		record(17, str("privacy.tier", "operational"), str(longest, "kept"), str(longest+"k", "stripped")),
+		record(17, str("privacy.tier", longest)),
+		record(17, str("privacy.tier", longest+"k")),
+	), nil)
+	require.NoError(t, err)
+	_, _, recs := decode(t, res.Body)
+	require.Len(t, recs, 1)
+	assert.Equal(t, map[string]string{"privacy.tier": "operational", longest: "kept"}, recs[0].Attributes)
+	assert.Equal(t, 1, res.DroppedUnknownTier, "a tier of the longest length is read, though not known")
+	assert.Equal(t, 1, res.DroppedNoTier, "a longer one isn't read at all")
+}

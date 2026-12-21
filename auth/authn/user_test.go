@@ -1,6 +1,7 @@
 package authn_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -390,6 +391,70 @@ func TestAPublicRouteSeesNoUser(t *testing.T) {
 	rec := serve(newMux(t), call{method: http.MethodGet, path: "/public", cookie: goodToken})
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.NotContains(t, rec.Body.String(), signedIn.ID.String())
+}
+
+func TestUserFromContextNeedsAUser(t *testing.T) {
+	for name, ctx := range map[string]context.Context{
+		"none":     context.Background(),
+		"nil user": authn.NewUserContext(context.Background(), nil),
+	} {
+		_, err := authn.UserFromContext(ctx)
+		assert.ErrorIs(t, err, authn.ErrNoUser, name)
+	}
+	got, err := authn.UserFromContext(authn.NewUserContext(context.Background(), signedIn))
+	require.NoError(t, err)
+	assert.Equal(t, signedIn, got)
+}
+
+// A refusal's log line has to tell an old browser or session from an
+// attack, and never carries the Referer's own URL.
+func TestARefusedWriteIsLoggedWithItsCause(t *testing.T) {
+	good := csrfOf(signedIn.SessionID)
+	for name, tc := range map[string]struct {
+		call call
+		want map[string]any
+	}{
+		"no origin at all": {call{cookie: goodToken, csrf: good},
+			map[string]any{"action": "cross_origin_refused", "origin": "", "had_origin": false}},
+		"another site's page": {call{cookie: goodToken, referer: "https://evil.example/page?q=private", csrf: good},
+			map[string]any{"action": "cross_origin_refused", "origin": "https://evil.example", "had_origin": true}},
+		"wrong token": {call{cookie: goodToken, origin: board, csrf: "wrong"},
+			map[string]any{"action": "csrf_refused", "legacy_session": false}},
+		"legacy session": {call{cookie: legacyToken, origin: board},
+			map[string]any{"action": "csrf_refused", "legacy_session": true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			mux := http.NewServeMux()
+			api := humago.New(mux, huma.DefaultConfig("test", "0.0.0"))
+			api.UseMiddleware(authn.UserMiddleware(api, &authn.UserMiddlewareConfig{
+				Verify: verify, SessionCookie: sessionCookie, Logger: slog.DiscardHandler,
+				Guard: testGuardRecording(audit.New(&audit.Config{Logger: slog.NewJSONHandler(&logs, nil)})),
+			}))
+			huma.Register(api, huma.Operation{Metadata: authn.RequireUser(), OperationID: "write", Method: http.MethodPost, Path: "/write"},
+				func(context.Context, *struct{}) (*struct{}, error) { return nil, nil })
+			tc.call.method, tc.call.path = http.MethodPost, "/write"
+
+			require.Equal(t, http.StatusForbidden, serve(mux, tc.call).Code)
+
+			var line map[string]any
+			require.NoError(t, json.Unmarshal(logs.Bytes(), &line), logs.String())
+			assert.Subset(t, line, tc.want)
+			assert.NotContains(t, logs.String(), "private")
+		})
+	}
+}
+
+func TestDefaultDenyNamesTheOperationItRefuses(t *testing.T) {
+	var logs bytes.Buffer
+	mux := http.NewServeMux()
+	api := humago.New(mux, huma.DefaultConfig("test", "0.0.0"))
+	api.UseMiddleware(authn.NewPolicy().DefaultDeny(api, slog.NewTextHandler(&logs, nil)))
+	huma.Register(api, huma.Operation{OperationID: "unmarked", Method: http.MethodGet, Path: "/unmarked"},
+		func(context.Context, *struct{}) (*struct{}, error) { return nil, nil })
+
+	assert.Equal(t, http.StatusInternalServerError, serve(mux, call{method: http.MethodGet, path: "/unmarked"}).Code)
+	assert.Contains(t, logs.String(), `operation="GET /unmarked"`)
 }
 
 func TestDefaultDenyRefusesRoutesWithoutExactlyOneMarker(t *testing.T) {

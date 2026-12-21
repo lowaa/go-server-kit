@@ -37,7 +37,7 @@ func record(t *testing.T, cfg *audit.Config, action audit.Action, attrs ...any) 
 // message, the action, and who it came from.
 func TestAnEventIsOneLineAndOneCount(t *testing.T) {
 	counter := audittest.NewCounter()
-	line := record(t, &audit.Config{Counter: counter}, signIn, "user_id", "u-1", "method", "github")
+	line := record(t, &audit.Config{Counter: counter}, signIn, "user_id", "u-1", "client_id", "c-1", "method", "github")
 
 	assert.Equal(t, "audit", line["msg"])
 	assert.Equal(t, "sign_in", line["action"])
@@ -53,6 +53,15 @@ func TestAnEventWithoutAMethodIsCountedWithoutOne(t *testing.T) {
 	record(t, &audit.Config{Counter: counter}, signIn, "client_id", "c-1")
 	assert.Equal(t, 1, counter.Count(signIn))
 	assert.Equal(t, 0, counter.CountMethod(signIn, "c-1"))
+}
+
+// slog pairs a trailing key with nothing (it logs !BADKEY), so a caller's
+// mistake is a badly shaped line, never a panic.
+func TestAMethodKeyWithoutAValueIsNoMethod(t *testing.T) {
+	counter := audittest.NewCounter()
+	line := record(t, &audit.Config{Counter: counter}, signIn, "user_id", "u-1", "method")
+	assert.Equal(t, "u-1", line["user_id"])
+	assert.Equal(t, 1, counter.Count(signIn))
 }
 
 // Outside a request -- no client address on the context -- an event is
