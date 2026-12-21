@@ -37,7 +37,7 @@ func record(t *testing.T, cfg *audit.Config, action audit.Action, attrs ...any) 
 // message, the action, and who it came from.
 func TestAnEventIsOneLineAndOneCount(t *testing.T) {
 	counter := audittest.NewCounter()
-	line := record(t, &audit.Config{Counter: counter}, signIn, "user_id", "u-1", "method", "github")
+	line := record(t, &audit.Config{Counter: counter}, signIn, "user_id", "u-1", "client_id", "c-1", "method", "github")
 
 	assert.Equal(t, "audit", line["msg"])
 	assert.Equal(t, "sign_in", line["action"])
