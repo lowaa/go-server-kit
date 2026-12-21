@@ -4,7 +4,7 @@
 ./auth/audit 83.3
 ./auth/auth 100.0
 ./auth/authn 90.2
-./auth/authn/authntest 96.3
+./auth/authn/authntest 96.7
 ./auth/clientip 100.0
 ./auth/email 95.8
 ./auth/login 81.9
