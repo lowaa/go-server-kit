@@ -85,12 +85,14 @@ func TestRestoreSessionRefuses(t *testing.T) {
 	}
 	entry := func(m map[string]any) map[string]any { return m["entries"].([]map[string]any)[0] }
 	for name, mutate := range map[string]func(map[string]any){
-		"another format":          func(m map[string]any) { m["format"] = 2 },
-		"a type nobody issues":    func(m map[string]any) { entry(m)["type"] = "ROBOT"; entry(m)["token"] = "[ROBOT_1]" },
-		"a malformed token":       func(m map[string]any) { entry(m)["token"] = "[PERSON_01]" },
-		"a token of another type": func(m map[string]any) { entry(m)["token"] = "[PHONE_1]" },
-		"a key not of the value":  func(m map[string]any) { entry(m)["key"] = "someoneelse" },
-		"an empty value":          func(m map[string]any) { entry(m)["value"] = ""; entry(m)["key"] = "" },
+		"another format":                  func(m map[string]any) { m["format"] = 2 },
+		"a type nobody issues":            func(m map[string]any) { entry(m)["type"] = "ROBOT"; entry(m)["token"] = "[ROBOT_1]" },
+		"a malformed token":               func(m map[string]any) { entry(m)["token"] = "[PERSON_01]" },
+		"a token numbered zero":           func(m map[string]any) { entry(m)["token"] = "[PERSON_0]" },
+		"a token of another type":         func(m map[string]any) { entry(m)["token"] = "[PHONE_1]" },
+		"a key not of the value":          func(m map[string]any) { entry(m)["key"] = "someoneelse" },
+		"an empty value":                  func(m map[string]any) { entry(m)["value"] = ""; entry(m)["key"] = "" },
+		"a value with no letter or digit": func(m map[string]any) { entry(m)["value"] = "--"; entry(m)["key"] = "" },
 		"a repeated token": func(m map[string]any) {
 			m["entries"] = append(m["entries"].([]map[string]any),
 				map[string]any{"type": "PERSON", "key": "bobby", "token": "[PERSON_1]", "value": "Bobby"})
@@ -136,6 +138,16 @@ func TestRehydrateText(t *testing.T) {
 		var rerr *RehydrateError
 		require.True(t, errors.As(err, &rerr))
 		assert.Equal(t, []Reason{ReasonUnknown, ReasonMangled}, []Reason{rerr.Problems[0].Reason, rerr.Problems[1].Reason})
+	})
+	t.Run("reports problems in the order of the text, bracketed or not", func(t *testing.T) {
+		_, err := s.RehydrateText("PERSON 7 and [PERSON_8] and PERSON 9")
+		var rerr *RehydrateError
+		require.ErrorAs(t, err, &rerr)
+		assert.Equal(t, []Problem{
+			{Token: "PERSON 7", Reason: ReasonMangled},
+			{Token: "[PERSON_8]", Reason: ReasonUnknown},
+			{Token: "PERSON 9", Reason: ReasonMangled},
+		}, rerr.Problems)
 	})
 	t.Run("text without tokens is unchanged", func(t *testing.T) {
 		out, err := s.RehydrateText("nothing here")

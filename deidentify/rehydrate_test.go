@@ -69,6 +69,7 @@ func TestRehydrateBadTokens(t *testing.T) {
 		{"[ PERSON_1 ]", ReasonMangled},
 		{"[PERSON1]", ReasonMangled},
 		{"[PERSON_01]", ReasonMangled},
+		{"[PERSON_0]", ReasonMangled},
 		{"PERSON 1", ReasonMangled},
 		{"PERSON_1", ReasonMangled},
 		{"[Lab-Number-1]", ReasonMangled},
