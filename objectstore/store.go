@@ -67,8 +67,10 @@ func (s *Store) ForTenant(id uuid.UUID) *View {
 	return &View{&scope{store: s.store, prefix: id.String() + "/"}}
 }
 
+const maxKeyLen = 1024
+
 func validKey(key string) bool {
-	return len(key) <= 1024 && key != "." && fs.ValidPath(key) && !strings.ContainsAny(key, "\\\x00")
+	return len(key) <= maxKeyLen && key != "." && fs.ValidPath(key) && !strings.ContainsAny(key, "\\\x00")
 }
 
 func (v *scope) PutIfAbsent(ctx context.Context, key string, body io.Reader, size int64) error {
