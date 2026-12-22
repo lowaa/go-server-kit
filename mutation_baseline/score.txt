@@ -28,4 +28,6 @@
 ./settings 100.0
 ./web/httpx 100.0
 ./web/middleware 100.0
+./web/rpc 93.3
+./web/rpc/rpctest 84.2
 ./web/server 100.0
