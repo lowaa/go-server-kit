@@ -184,6 +184,7 @@ func TestLocalRemoveStaging(t *testing.T) {
 			"ab/" + chunk + "/cd/" + name,
 			"ab/" + chunk[1:] + "/" + name,
 			"ab/" + strings.Repeat("z", chunkLen) + "/" + name,
+			"ab/" + strings.Repeat(chunk+"/", 9) + name, // The longest key has 8.
 			"ab/x" + name,
 			"ab/" + name[1:],
 			"ab/" + name[:len(name)-1],

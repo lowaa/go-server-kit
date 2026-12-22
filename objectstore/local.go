@@ -16,7 +16,9 @@ import (
 )
 
 const (
-	chunkLen      = 240
+	chunkLen = 240
+	// The last chunk is in the file name, so only the ones before it are directories.
+	maxChunkDirs  = (2*maxKeyLen - 1) / chunkLen
 	stagingPrefix = ".upload-"
 )
 
@@ -25,6 +27,12 @@ const (
 // base32 text of at least 26 characters, and may return more in future.
 var stagingPath = regexp.MustCompile(`^[0-9a-f]{2}(/[0-9a-f]{` + strconv.Itoa(chunkLen) + `})*/` +
 	regexp.QuoteMeta(stagingPrefix) + `[A-Z2-7]{26,}$`)
+
+// The depth is checked here because the pattern can't hold it: regexp
+// limits nested repeats to 1000 in total.
+func isStaging(p string) bool {
+	return strings.Count(p, "/") <= 1+maxChunkDirs && stagingPath.MatchString(p)
+}
 
 type Local struct {
 	Store
@@ -198,7 +206,7 @@ func (l *Local) RemoveStaging(ctx context.Context) error {
 	// filesystems skip others, so find them all first.
 	var staged []string
 	err := l.walk(ctx, ".", func(p string, entry fs.DirEntry) error {
-		if entry.Type().IsRegular() && stagingPath.MatchString(p) {
+		if entry.Type().IsRegular() && isStaging(p) {
 			staged = append(staged, p)
 		}
 		return nil
