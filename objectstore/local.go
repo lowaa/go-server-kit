@@ -10,8 +10,21 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"regexp"
+	"strconv"
 	"strings"
 )
+
+const (
+	chunkLen      = 240
+	stagingPrefix = ".upload-"
+)
+
+// The whole path has to be one put could have staged at, so that a file
+// someone else left in the directory never matches. rand.Text returns
+// base32 text of at least 26 characters, and may return more in future.
+var stagingPath = regexp.MustCompile(`^[0-9a-f]{2}(/[0-9a-f]{` + strconv.Itoa(chunkLen) + `})*/` +
+	regexp.QuoteMeta(stagingPrefix) + `[A-Z2-7]{26,}$`)
 
 type Local struct {
 	Store
@@ -41,10 +54,10 @@ func objectPath(key string) string {
 	encoded := hex.EncodeToString([]byte(key))
 	var p strings.Builder
 	p.WriteString(hex.EncodeToString(hash[:1]))
-	for len(encoded) > 240 {
+	for len(encoded) > chunkLen {
 		p.WriteByte('/')
-		p.WriteString(encoded[:240])
-		encoded = encoded[240:]
+		p.WriteString(encoded[:chunkLen])
+		encoded = encoded[chunkLen:]
 	}
 	return p.String() + "/" + encoded + ".obj"
 }
@@ -89,7 +102,7 @@ func (l *Local) put(ctx context.Context, key string, body io.Reader, _ int64, _ 
 		return err
 	}
 	defer func() { _ = dir.Close() }()
-	tmp := ".upload-" + rand.Text()
+	tmp := stagingPrefix + rand.Text()
 	f, err := dir.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
@@ -164,11 +177,48 @@ func (l *Local) remove(_ context.Context, key string) error {
 }
 
 func (l *Local) list(ctx context.Context, _ string, visit func(Object) error) error {
-	return l.walk(ctx, ".", visit)
+	return l.walk(ctx, ".", func(p string, entry fs.DirEntry) error {
+		return visitObject(p, entry, visit)
+	})
+}
+
+// RemoveStaging removes the staging files that interrupted uploads left
+// behind, which List and Delete don't see. Finished objects, symlinks and
+// files the store didn't make are left alone.
+//
+// The caller must guarantee that no upload to the directory is running, in
+// this process or another, for example by holding an exclusive lock at
+// start-up. The staging file of a running upload looks the same as an
+// abandoned one, and removing it makes that upload fail.
+func (l *Local) RemoveStaging(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Removing entries from a directory while reading it can make some
+	// filesystems skip others, so find them all first.
+	var staged []string
+	err := l.walk(ctx, ".", func(p string, entry fs.DirEntry) error {
+		if entry.Type().IsRegular() && stagingPath.MatchString(p) {
+			staged = append(staged, p)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, p := range staged {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := l.root.Remove(p); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Read bounded batches even when many objects land in a single shard.
-func (l *Local) walk(ctx context.Context, dir string, visit func(Object) error) error {
+func (l *Local) walk(ctx context.Context, dir string, visit func(string, fs.DirEntry) error) error {
 	d, err := l.root.Open(dir)
 	if err != nil {
 		return err
@@ -187,17 +237,19 @@ func (l *Local) walk(ctx context.Context, dir string, visit func(Object) error) 
 				return err
 			}
 			p := path.Join(dir, entry.Name())
-			if err := l.visitEntry(ctx, p, entry, visit); err != nil {
+			if entry.IsDir() {
+				err = l.walk(ctx, p, visit)
+			} else {
+				err = visit(p, entry)
+			}
+			if err != nil {
 				return err
 			}
 		}
 	}
 }
 
-func (l *Local) visitEntry(ctx context.Context, p string, entry fs.DirEntry, visit func(Object) error) error {
-	if entry.IsDir() {
-		return l.walk(ctx, p, visit)
-	}
+func visitObject(p string, entry fs.DirEntry, visit func(Object) error) error {
 	if !entry.Type().IsRegular() || !strings.HasSuffix(p, ".obj") {
 		return nil
 	}

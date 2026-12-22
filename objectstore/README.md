@@ -86,7 +86,10 @@ database.
 
 Local writes stage a private file, close it and publish via a hard link
 (create only) or rename (replace). Interrupted processes can leave unlisted
-staging files. S3 streams a single PUT with a known length, using
+staging files. `Local.RemoveStaging(ctx)` removes them. Call it only while no
+upload to the directory is running in any process, such as at start-up under
+an exclusive lock: it can't tell a running upload's file from an abandoned
+one. S3 streams a single PUT with a known length, using
 `If-None-Match: *` for create only. The service's single PUT limit applies.
 For an ambiguous 404 the adapter checks bucket access. For a conditional
 conflict it checks whether the object exists. If the check cannot confirm
