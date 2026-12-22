@@ -9,7 +9,7 @@ go get github.com/lowaa/go-server-kit
 | Directory | What it is |
 |---|---|
 | [`db/`](db/README.md) | Postgres data layer: an engine abstraction with transaction and row helpers, tenancy that makes an unscoped query on a tenant table impossible, goose migrations with a start-up schema-version check, Postgres error classification, and a testcontainers harness (`dbtest`). |
-| [`objectstore/`](objectstore/README.md) | Streaming, write-once objects on a local filesystem or S3-compatible service, with UUID tenant views and separate overwrite, delete and listing capabilities. |
+| [`objectstore/`](objectstore/README.md) | Streaming, write-once objects on a local filesystem or S3-compatible service, with UUID tenant views, seekable reads, and separate overwrite, delete and listing capabilities. |
 | [`auth/`](auth/README.md) | Authentication pieces: JWT and key handling, the shared half of a login flow, request identity for huma APIs, rate limiting, client IP resolution, security audit events and outbound email. |
 | [`web/`](web/README.md) | HTTP basics: a server with explicit timeouts and graceful shutdown, logging, recovery and security-header middleware, and JSON response helpers. |
 | [`sectest/`](sectest/README.md) | Security checks an app runs from its own tests, in-process: security headers and cookie attributes here, sessions and CSRF in `auth/authn/authntest`, tenant isolation in `db/dbtest`. Each names the guarantee that broke. |

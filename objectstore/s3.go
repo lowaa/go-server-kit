@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"strings"
 
@@ -123,22 +124,97 @@ func (s *S3) put(ctx context.Context, key string, body io.Reader, size int64, co
 	return bucketError(err)
 }
 
-func (s *S3) get(ctx context.Context, key string) (io.ReadCloser, error) {
-	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &key})
+func (s *S3) readError(ctx context.Context, err error) error {
 	switch code(err) {
 	case "NotFound":
 		// A bodyless 404 doesn't say whether the bucket or key is missing.
 		if check := s.Check(ctx); check != nil {
-			return nil, check
+			return check
 		}
-		return nil, ErrNotFound
+		return ErrNotFound
 	case "NoSuchKey":
-		return nil, ErrNotFound
+		return ErrNotFound
 	}
+	return bucketError(err)
+}
+
+func (s *S3) get(ctx context.Context, key string) (io.ReadCloser, error) {
+	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &key})
 	if err != nil {
-		return nil, bucketError(err)
+		return nil, s.readError(ctx, err)
 	}
 	return out.Body, nil
+}
+
+func (s *S3) open(ctx context.Context, key string) (content, int64, error) {
+	out, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &s.bucket, Key: &key})
+	if err != nil {
+		return nil, 0, s.readError(ctx, err)
+	}
+	if out.ContentLength == nil {
+		return nil, 0, errors.New("objectstore: service did not report the object size")
+	}
+	return &s3Content{store: s, ctx: ctx, key: key, etag: out.ETag}, *out.ContentLength, nil
+}
+
+// s3Content keeps one response open for as long as the reads are sequential,
+// and makes a new request when they jump.
+type s3Content struct {
+	store  *S3
+	ctx    context.Context
+	key    string
+	etag   *string
+	body   io.ReadCloser
+	pos    int64
+	closed bool
+}
+
+func (c *s3Content) ReadAt(p []byte, offset int64) (int, error) {
+	if c.closed {
+		return 0, fs.ErrClosed
+	}
+	if c.body == nil || offset != c.pos {
+		if err := c.request(offset); err != nil {
+			return 0, err
+		}
+	}
+	n, err := io.ReadFull(c.body, p)
+	c.pos += int64(n)
+	if err == io.EOF {
+		// Reads stay within the object's size, so the response was cut short.
+		err = io.ErrUnexpectedEOF
+	}
+	return n, err
+}
+
+func (c *s3Content) request(offset int64) error {
+	if c.body != nil {
+		_ = c.body.Close()
+		c.body = nil
+	}
+	// The condition stops a read from mixing two versions of a replaced object.
+	in := &s3.GetObjectInput{Bucket: &c.store.bucket, Key: &c.key, IfMatch: c.etag}
+	if offset > 0 {
+		in.Range = aws.String(fmt.Sprintf("bytes=%d-", offset))
+	}
+	out, err := c.store.client.GetObject(c.ctx, in)
+	if err != nil {
+		return c.store.readError(c.ctx, err)
+	}
+	if offset > 0 && !strings.HasPrefix(aws.ToString(out.ContentRange), fmt.Sprintf("bytes %d-", offset)) {
+		_ = out.Body.Close()
+		return errors.New("objectstore: service did not honour the requested range")
+	}
+	c.body, c.pos = out.Body, offset
+	return nil
+}
+
+func (c *s3Content) Close() error {
+	c.closed = true
+	if c.body == nil {
+		return nil
+	}
+	return c.body.Close()
 }
 
 func (s *S3) remove(ctx context.Context, key string) error {

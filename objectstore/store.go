@@ -26,6 +26,16 @@ type Bucket interface {
 	Get(ctx context.Context, key string) (io.ReadCloser, error)
 }
 
+// Opener reads from any position without reading what comes before it. The
+// reader suits http.ServeContent. As with Get, callers close it, and the
+// context must outlive it. It isn't safe for concurrent use.
+//
+// Seeking past the end is allowed, and reading there returns io.EOF, as does
+// any read of an empty object.
+type Opener interface {
+	Open(ctx context.Context, key string) (io.ReadSeekCloser, error)
+}
+
 // Writer can replace an existing object.
 type Writer interface {
 	Put(ctx context.Context, key string, body io.Reader, size int64, contentType string) error
@@ -47,8 +57,15 @@ type Lister interface {
 type backend interface {
 	put(context.Context, string, io.Reader, int64, string, bool) error
 	get(context.Context, string) (io.ReadCloser, error)
+	open(context.Context, string) (content, int64, error)
 	remove(context.Context, string) error
 	list(context.Context, string, func(Object) error) error
+}
+
+// content is only asked for bytes within the size that open returned.
+type content interface {
+	io.ReaderAt
+	io.Closer
 }
 
 // View works with keys relative to its scope. It cannot change scope.
@@ -114,6 +131,21 @@ func (v *scope) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	return &reader{ReadCloser: r, ctx: ctx}, nil
 }
 
+func (v *scope) Open(ctx context.Context, key string) (io.ReadSeekCloser, error) {
+	if !validKey(v.prefix + key) {
+		return nil, ErrInvalidKey
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	c, size, err := v.store.open(ctx, v.prefix+key)
+	if err != nil {
+		return nil, err
+	}
+	section := io.NewSectionReader(c, 0, size)
+	return &seekReader{reader: reader{ReadCloser: sectionCloser{section, c}, ctx: ctx}, Seeker: section}, nil
+}
+
 func (v *scope) Delete(ctx context.Context, key string) error {
 	if !validKey(v.prefix + key) {
 		return ErrInvalidKey
@@ -152,6 +184,16 @@ func (r *reader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return r.ReadCloser.Read(p)
+}
+
+type sectionCloser struct {
+	io.Reader
+	io.Closer
+}
+
+type seekReader struct {
+	reader
+	io.Seeker
 }
 
 // Withhold the final bytes until EOF. An HTTP server may commit as soon
