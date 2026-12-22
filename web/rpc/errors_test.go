@@ -207,6 +207,7 @@ func TestUnknownFields(t *testing.T) {
 		"refused":            {refuse: true, want: "the server doesn't know field number 999 of notes.v1.Note"},
 		"JSON, ignored":      {json: `{"note":{"title":"ok","colour":"red"}}`},
 		"JSON, refused":      {refuse: true, json: `{"note":{"title":"ok","colour":"red"}}`, want: `the server doesn't know the field \"colour\"`},
+		"JSON, a long name":  {refuse: true, json: `{"` + strings.Repeat("x", 101) + `":1}`, want: "the server doesn't know a field of the request"},
 		"JSON, all known":    {refuse: true, json: `{"note":{"title":"ok"}}`},
 		"JSON, not JSON":     {refuse: true, json: `{"note":`, want: "the request can't be read"},
 		"JSON, wrong shape":  {refuse: true, json: `{"note":7}`, want: "the request can't be read"},

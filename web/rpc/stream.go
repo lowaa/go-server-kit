@@ -141,12 +141,15 @@ func (s *Server) serveStream(outer, admitted context.Context, call *Call, spec c
 		defer close(watched)
 		s.watch(ctx, outer, call, spec, cancel)
 	}()
+	// Deferred, so that a handler that panics isn't watched for ever.
+	defer func() {
+		cancel(nil)
+		<-watched
+	}()
 	_ = stream.d.write(0)
 	stream.ctx = ctx
 	err := next(ctx, spec, stream)
 	cause := context.Cause(ctx)
-	cancel(nil)
-	<-watched
 	if cause != nil && outer.Err() == nil {
 		// Whatever the handler made of it: a stream cut short must never
 		// look finished.
@@ -155,7 +158,6 @@ func (s *Server) serveStream(outer, admitted context.Context, call *Call, spec c
 	if err == nil {
 		err = cause
 	}
-	// outer, as ctx has ended by now either way.
 	return s.ended(outer, err)
 }
 
@@ -185,13 +187,19 @@ func (s *Server) watch(ctx, outer context.Context, call *Call, spec connect.Spec
 }
 
 // readmit admits the caller of an open stream from the start: on outer, which
-// has nobody on it yet, but for no longer than the stream lasts.
-func (s *Server) readmit(stream, outer context.Context, call *Call, spec connect.Spec) error {
+// has nobody on it yet, but for no longer than the stream lasts. It is on a
+// goroutine of its own, where a panic would end the whole process.
+func (s *Server) readmit(stream, outer context.Context, call *Call, spec connect.Spec) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = s.panicked(outer, call, r)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(outer, s.limitsOf(spec).Handle)
 	defer cancel()
 	stop := context.AfterFunc(stream, cancel)
 	defer stop()
-	_, err := s.admit(ctx, call)
+	_, err = s.admit(ctx, call)
 	return err
 }
 

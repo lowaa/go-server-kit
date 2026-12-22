@@ -84,6 +84,18 @@ func TestCheckAccess_NamesAMethodThatIsOpen(t *testing.T) {
 	}, failures(rpctest.CheckAccess(appOf(app), nobody())))
 }
 
+// An app only machines call has no origin to give.
+func TestCheckAccess_AnAppWithoutAnOrigin(t *testing.T) {
+	app := notesapp.New(t, &notesapp.Service{}, func(cfg *rpc.Config) {
+		cfg.Authenticator = rpc.NewBearer(func(ctx context.Context, _ string) (context.Context, error) {
+			return authn.NewUserContext(ctx, &authn.User{}), nil
+		})
+	})
+	machine := &rpctest.Caller{Name: "a machine", Header: http.Header{"Authorization": {"Bearer key"}},
+		May: rpctest.Methods(notesv1.E_Access, notesv1.Access_ACCESS_PUBLIC, notesv1.Access_ACCESS_USER)}
+	rpctest.AssertAccess(t, &rpctest.App{Server: app.Server, Handler: app.Handler}, nobody(), machine)
+}
+
 // A method that refuses everyone passes every refusal, so admission is
 // checked too.
 func TestCheckAccess_NamesAMethodThatIsShutToWhoMayCall(t *testing.T) {

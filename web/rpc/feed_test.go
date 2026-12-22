@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -130,6 +131,41 @@ func TestStream_CutShortNeverLooksFinished(t *testing.T) {
 	require.ErrorIs(t, err, rpc.ErrStopping)
 	assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
 	require.ErrorIs(t, <-sent, rpc.ErrStopping, "nothing more is sent")
+}
+
+func TestStream_AHandlerThatPanicsIsWatchedNoMore(t *testing.T) {
+	watched := make(chan context.Context, 1)
+	app := notesapp.New(t, &notesapp.Service{Watch: func(ctx context.Context, _ *notesv1.WatchNotesRequest, _ func(*notesv1.WatchNotesResponse) error) error {
+		watched <- ctx
+		panic("a bug")
+	}}, func(cfg *rpc.Config) { cfg.Logger = discard })
+	stream, err := app.Client(t, app.Listen(t, false)).WatchNotes(t.Context(), &notesv1.WatchNotesRequest{})
+	require.NoError(t, err)
+	require.ErrorIs(t, last(stream), rpc.ErrInternal)
+	require.ErrorIs(t, (<-watched).Err(), context.Canceled, "what watches the stream goes by its context")
+}
+
+func TestStream_ACheckThatPanicsEndsOnlyTheStream(t *testing.T) {
+	var asked atomic.Int32
+	clk := clock.NewFake(time.Now())
+	app := notesapp.New(t, &notesapp.Service{Watch: func(ctx context.Context, _ *notesv1.WatchNotesRequest, send func(*notesv1.WatchNotesResponse) error) error {
+		_ = send(beat()) // or the client is still opening it
+		<-ctx.Done()
+		return nil
+	}}, func(cfg *rpc.Config) {
+		cfg.Clock, cfg.Logger = clk, discard
+		cfg.Authenticator = rpc.NewBearer(func(ctx context.Context, _ string) (context.Context, error) {
+			if asked.Add(1) == 2 {
+				panic("a bug")
+			}
+			return ctx, nil
+		})
+	})
+	stream, err := app.Client(t, app.Listen(t, false)).WatchNotes(t.Context(), &notesv1.WatchNotesRequest{})
+	require.NoError(t, err)
+	clk.BlockUntil(1)
+	clk.Advance(rpc.DefaultRecheck)
+	require.ErrorIs(t, last(stream), rpc.ErrInternal)
 }
 
 func TestStream_TheCallersOwnDeadline(t *testing.T) {

@@ -49,6 +49,10 @@ func (e *unknownJSONField) Error() string {
 // does, the refusal stands and only the name is lost.
 var unknownFieldText = regexp.MustCompile(`unknown field "([^"]*)"`)
 
+// maxFieldName is the longest name worth repeating: it goes in the log and
+// the answer, and a caller can make one as long as a message.
+const maxFieldName = 100
+
 func (c *strictJSON) UnmarshalRead(_ context.Context, src io.Reader, msg any) error {
 	m, ok := msg.(proto.Message)
 	if !ok {
@@ -66,7 +70,7 @@ func (c *strictJSON) UnmarshalRead(_ context.Context, src io.Reader, msg any) er
 		return strict
 	}
 	out := &unknownJSONField{}
-	if found := unknownFieldText.FindStringSubmatch(strict.Error()); found != nil {
+	if found := unknownFieldText.FindStringSubmatch(strict.Error()); found != nil && len(found[1]) <= maxFieldName {
 		out.name = found[1]
 	}
 	return out

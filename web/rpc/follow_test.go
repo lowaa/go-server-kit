@@ -61,8 +61,24 @@ func following(clk clock.Clock, got *[]string, lost chan<- error, feeds ...*scri
 	}
 }
 
+// retryClock tells of each wait to try again once it has begun. The quiet
+// watch of an earlier feed leaves its own timer behind, so counting timers
+// can't.
+type retryClock struct {
+	*clock.Fake
+	waits chan time.Duration
+}
+
+func (c *retryClock) After(d time.Duration) <-chan time.Time {
+	ch := c.Fake.After(d)
+	if d != time.Hour { // following's Quiet
+		c.waits <- d
+	}
+	return ch
+}
+
 func TestFollower_ReopensALostFeedWaitingLongerEachTime(t *testing.T) {
-	clk := clock.NewFake(time.Unix(0, 0))
+	clk := &retryClock{Fake: clock.NewFake(time.Unix(0, 0)), waits: make(chan time.Duration, 1)}
 	var got []string
 	lost := make(chan error)
 	down := &script{end: errLost}
@@ -74,25 +90,12 @@ func TestFollower_ReopensALostFeedWaitingLongerEachTime(t *testing.T) {
 	// It starts again from the first wait once something was heard.
 	for _, wait := range []time.Duration{1, 2, 4, 4, 4, 1} {
 		require.ErrorIs(t, <-lost, errLost)
-		start := clk.Now()
-		for clk.Now().Sub(start) < wait*time.Second-time.Millisecond {
-			waitForRetry(clk)
-			clk.Advance(wait*time.Second - time.Millisecond)
-			select {
-			case err := <-lost:
-				t.Fatalf("tried again before %ds: %v", wait, err)
-			default:
-			}
-		}
-		clk.Advance(time.Millisecond)
+		require.Equal(t, wait*time.Second, <-clk.waits)
+		clk.Advance(wait * time.Second)
 	}
 	require.NoError(t, <-done, "the server ended it")
 	assert.Equal(t, []string{"a", "b", "c"}, got)
 }
-
-// waitForRetry waits until the follow is waiting to try again: the quiet
-// watch of each feed so far may still have its timer.
-func waitForRetry(clk *clock.Fake) { clk.BlockUntil(1) }
 
 func TestFollower_AQuietFeedIsLost(t *testing.T) {
 	clk := clock.NewFake(time.Unix(0, 0))
@@ -180,7 +183,17 @@ func TestFollower_ResumesFromTheCursor(t *testing.T) {
 	require.NoError(t, follower.Run(ctx))
 	assert.Equal(t, "start", <-f.asked)
 	assert.Equal(t, "8", <-f.asked)
+}
 
-	cursor = "too old"
+func TestFollower_EndsAtACursorTheServerCannotResume(t *testing.T) {
+	f := newFeeding(t)
+	client := f.Client(t, f.Listen(t, false))
+	follower := &rpc.Follower[*notesv1.WatchNotesResponse]{
+		Open: func(ctx context.Context) (rpc.Received[*notesv1.WatchNotesResponse], error) {
+			return client.WatchNotes(ctx, &notesv1.WatchNotesRequest{Cursor: "too old"})
+		},
+		Each: func(*notesv1.WatchNotesResponse) error { return nil },
+		Lost: func(err error) { t.Errorf("tried again after %v", err) },
+	}
 	require.ErrorIs(t, follower.Run(t.Context()), rpc.ErrInvalidCursor)
 }

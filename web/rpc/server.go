@@ -287,7 +287,13 @@ func (m boundedMux) Handle(pattern string, next http.Handler) {
 				m.s.log.ErrorContext(r.Context(), "rpc: calls have no read or write time limit: a middleware's http.ResponseWriter needs an Unwrap method", "err", err)
 			})
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), responseKey{}, d)))
+		r = r.WithContext(context.WithValue(r.Context(), responseKey{}, d))
+		if r.Method == http.MethodGet && r.ContentLength < 0 {
+			// Connect reads a byte to see whether there is a body, before the
+			// caller is known. A call by GET is all in its URL.
+			r.Body, r.ContentLength = http.NoBody, 0
+		}
+		next.ServeHTTP(w, r)
 	}))
 }
 
@@ -345,10 +351,7 @@ func (s *Server) serve(ctx context.Context, call *Call, spec connect.Spec, strea
 		if r == http.ErrAbortHandler {
 			panic(r)
 		}
-		// The value itself can hold what the caller sent.
-		s.log.ErrorContext(ctx, "call panicked", "procedure", call.Procedure, "request_id", call.ID,
-			"panic_type", fmt.Sprintf("%T", r), "stack", string(debug.Stack()))
-		err = errors.New("rpc: the handler panicked")
+		err = s.panicked(ctx, call, r)
 	}()
 	bounded, cancel := context.WithTimeout(ctx, stream.d.limits.Handle)
 	defer cancel()
@@ -361,6 +364,15 @@ func (s *Server) serve(ctx context.Context, call *Call, spec connect.Spec, strea
 		return s.ended(admitted, next(admitted, spec, stream))
 	}
 	return s.serveStream(ctx, admitted, call, spec, stream, next)
+}
+
+// panicked logs a panic, from where it is recovered, and is the error it
+// comes to.
+func (s *Server) panicked(ctx context.Context, call *Call, value any) error {
+	// The value itself can hold what the caller sent.
+	s.log.ErrorContext(ctx, "call panicked", "procedure", call.Procedure, "request_id", call.ID,
+		"panic_type", fmt.Sprintf("%T", value), "stack", string(debug.Stack()))
+	return errors.New("rpc: the call panicked")
 }
 
 // ended is err, as its call's time or caller running out when that is what

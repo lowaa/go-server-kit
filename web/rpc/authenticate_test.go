@@ -40,6 +40,13 @@ func TestAuthentication_ComesBeforeTheRequestIsRead(t *testing.T) {
 		app.Handler.ServeHTTP(rec, r)
 		assert.Contains(t, rec.Body.String(), "unauthenticated", procedure)
 	}
+
+	// A GET has no body to say the length of, but its caller can send one.
+	r := httptest.NewRequest(http.MethodGet, notesv1connect.NoteServiceGetNoteProcedure+"?connect=v1&encoding=proto&message=", unread{t})
+	require.EqualValues(t, -1, r.ContentLength)
+	rec := httptest.NewRecorder()
+	app.Handler.ServeHTTP(rec, r)
+	assert.Contains(t, rec.Body.String(), "unauthenticated", "GET")
 }
 
 // users answers an API whose GetNote says who asked, and in what scope.
