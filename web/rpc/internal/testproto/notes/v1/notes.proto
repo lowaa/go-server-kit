@@ -1,0 +1,99 @@
+syntax = "proto3";
+
+// The API of an imaginary notes app, which this library's tests serve.
+package notes.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/descriptor.proto";
+
+option go_package = "github.com/lowaa/go-server-kit/web/rpc/internal/gen/notes/v1;notesv1";
+
+enum Access {
+  ACCESS_UNSPECIFIED = 0;
+  ACCESS_PUBLIC = 1;
+  ACCESS_USER = 2;
+  ACCESS_ADMIN = 3;
+}
+
+extend google.protobuf.MethodOptions {
+  Access access = 50001;
+}
+
+service NoteService {
+  rpc SignIn(SignInRequest) returns (SignInResponse) {
+    option (access) = ACCESS_PUBLIC;
+  }
+  rpc GetNote(GetNoteRequest) returns (GetNoteResponse) {
+    option (access) = ACCESS_USER;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc CreateNote(CreateNoteRequest) returns (CreateNoteResponse) {
+    option (access) = ACCESS_USER;
+  }
+  rpc PurgeNotes(PurgeNotesRequest) returns (PurgeNotesResponse) {
+    option (access) = ACCESS_ADMIN;
+  }
+  rpc WatchNotes(WatchNotesRequest) returns (stream WatchNotesResponse) {
+    option (access) = ACCESS_USER;
+  }
+  rpc ImportNotes(stream ImportNotesRequest) returns (ImportNotesResponse) {
+    option (access) = ACCESS_USER;
+  }
+}
+
+message SignInRequest {
+  string email = 1;
+}
+
+message SignInResponse {}
+
+message GetNoteRequest {
+  string id = 1;
+}
+
+message GetNoteResponse {
+  Note note = 1;
+}
+
+message Note {
+  string id = 1;
+  string title = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 20
+  }];
+}
+
+message CreateNoteRequest {
+  string request_id = 1;
+  Note note = 2;
+}
+
+message CreateNoteResponse {
+  Note note = 1;
+}
+
+message PurgeNotesRequest {}
+
+message PurgeNotesResponse {}
+
+message WatchNotesRequest {
+  string cursor = 1;
+}
+
+message WatchNotesResponse {
+  oneof message {
+    Note note = 1;
+    Heartbeat heartbeat = 2;
+  }
+  string cursor = 3;
+}
+
+message Heartbeat {}
+
+message ImportNotesRequest {
+  Note note = 1;
+}
+
+message ImportNotesResponse {
+  int32 imported = 1;
+}

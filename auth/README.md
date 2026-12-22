@@ -9,7 +9,7 @@ go get github.com/lowaa/go-server-kit
 | Package | |
 |---|---|
 | `auth` | Crypto and JWT primitives: password hashing, opaque tokens, JWT signing, CSRF tokens. |
-| `authn` | The edge of a [huma](https://github.com/danielgtaylor/huma) API: every operation declares who may call it, users are resolved from a session cookie or bearer token, and browser writes are checked for CSRF. |
+| `authn` | The edge of a [huma](https://github.com/danielgtaylor/huma) API: every operation declares who may call it, users are resolved from a session cookie or bearer token, and browser writes are checked for CSRF. `BrowserGuard`'s checks also serve what isn't huma (`web/rpc`). |
 | `login` | The shared half of a login flow: GitHub or any OIDC issuer vouches for an identity, and open-redirect-safe return paths. Users and sessions stay with the service. |
 | `audit` | Security events as a log line plus a counter, with the action set left to each app. |
 | `clientip` | The client address behind proxies, reading `X-Forwarded-For` from the right and believing only trusted hops. |

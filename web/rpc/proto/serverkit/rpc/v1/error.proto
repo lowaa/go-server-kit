@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+// The errors of every server built on web/rpc, as its clients read them.
+package serverkit.rpc.v1;
+
+option go_package = "github.com/lowaa/go-server-kit/web/rpc/gen/serverkit/rpc/v1;rpcv1";
+
+// ErrorDetail accompanies every error a server's methods answer with. An
+// error without one came from somewhere else: a proxy, the network, or
+// Connect itself for a method the server doesn't have.
+message ErrorDetail {
+  // The error's stable name, e.g. "not_found": what a client matches on.
+  // Empty when the handler answered with a plain Connect error.
+  string code = 1;
+  // Names the call in the server's log.
+  string request_id = 2;
+  // What is wrong with the request, for the code "invalid".
+  repeated FieldError fields = 3;
+}
+
+// FieldError is one thing wrong with one field of the request.
+message FieldError {
+  // The field's path from the request, in the schema's names:
+  // "email", "address.postcode", "lines[2].amount". Empty when it is about
+  // the request as a whole.
+  string field = 1;
+  // The rule's stable name, e.g. "string.email", for a client with its own
+  // wording.
+  string rule = 2;
+  // What is wrong, for a person to read beside the field.
+  string message = 3;
+}

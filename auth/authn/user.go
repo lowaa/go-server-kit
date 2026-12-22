@@ -189,7 +189,7 @@ func (m *userMiddleware) handle(ctx huma.Context, next func(huma.Context)) {
 		return
 	}
 	if cred.fromCookie && !isSafeMethod(ctx.Method()) {
-		if p := m.cfg.Guard.checkSessionWrite(ctx, found); p != nil {
+		if p := m.cfg.Guard.CheckSession(ctx.Context(), guardedRequest(ctx), found); p != nil {
 			writeProblem(m.api, ctx, p)
 			return
 		}
@@ -246,7 +246,7 @@ func checkAnonymousWrite(g *BrowserGuard, ctx huma.Context) *Problem {
 	if isSafeMethod(ctx.Method()) {
 		return nil
 	}
-	return g.checkOrigin(ctx)
+	return g.CheckOrigin(ctx.Context(), guardedRequest(ctx))
 }
 
 func anyOn(markers []*Marker, op *huma.Operation) bool {

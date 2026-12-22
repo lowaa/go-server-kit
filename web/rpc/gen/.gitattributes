@@ -1,0 +1,2 @@
+# protoc-gen-go and protoc-gen-connect-go, by ../generate.sh
+*.pb.go linguist-generated=true

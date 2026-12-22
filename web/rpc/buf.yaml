@@ -1,0 +1,18 @@
+# The schema rules an app copies (README.md, "Schema rules"), here over this
+# library's own schema.
+version: v2
+modules:
+  - path: proto
+  - path: internal/testproto
+deps:
+  - buf.build/bufbuild/protovalidate
+lint:
+  use:
+    - STANDARD
+# buf breaking --against '.git#branch=origin/main' fails a change that breaks
+# a client built from main.
+breaking:
+  use:
+    - FILE
+  ignore:
+    - internal/testproto
