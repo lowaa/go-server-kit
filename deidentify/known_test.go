@@ -20,6 +20,7 @@ func TestKnownDetector(t *testing.T) {
 		{"non-ASCII names", []KnownValue{{Person, "Zoë"}}, "Zoë, Zoëy", []string{"PERSON: Zoë"}},
 		{"regexp characters are literal", []KnownValue{{Person, "O'Brien (Jr)"}}, "Mr O'Brien (Jr) and O'BrienXJr", []string{"PERSON: O'Brien (Jr)"}},
 		{"email", []KnownValue{{Email, "jane@example.com"}}, "jane@example.com, xjane@example.com", []string{"EMAIL: jane@example.com"}},
+		{"two letters are enough", []KnownValue{{Person, "Bo"}}, "Bo and Bob", []string{"PERSON: Bo"}},
 		{"too short to match safely", []KnownValue{{Person, "J"}, {Person, " "}}, "J J", []string{}},
 	}
 	for _, c := range cases {
