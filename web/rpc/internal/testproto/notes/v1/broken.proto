@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+package notes.v1;
+
+import "buf/validate/validate.proto";
+import "notes/v1/notes.proto";
+
+option go_package = "github.com/lowaa/go-server-kit/web/rpc/internal/gen/notes/v1;notesv1";
+
+// Services a server must refuse to start with, one reason each.
+
+service UndeclaredService {
+  rpc Undeclared(UndeclaredRequest) returns (UndeclaredResponse) {}
+}
+
+message UndeclaredRequest {}
+
+message UndeclaredResponse {}
+
+service UnspecifiedService {
+  rpc Unspecified(UnspecifiedRequest) returns (UnspecifiedResponse) {
+    option (access) = ACCESS_UNSPECIFIED;
+  }
+}
+
+message UnspecifiedRequest {}
+
+message UnspecifiedResponse {}
+
+service BidiService {
+  rpc Bidi(stream BidiRequest) returns (stream BidiResponse) {
+    option (access) = ACCESS_USER;
+  }
+}
+
+message BidiRequest {}
+
+message BidiResponse {}
+
+service BadRuleService {
+  rpc BadRule(BadRuleRequest) returns (BadRuleResponse) {
+    option (access) = ACCESS_USER;
+  }
+}
+
+message BadRuleRequest {
+  BadRule bad = 1;
+}
+
+message BadRule {
+  // A string rule on a number, which can't be compiled: what this service is for.
+  // buf:lint:ignore PROTOVALIDATE
+  int32 count = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+message BadRuleResponse {}

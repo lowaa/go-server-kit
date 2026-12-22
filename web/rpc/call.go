@@ -1,0 +1,68 @@
+package rpc
+
+import (
+	"context"
+	"crypto/rand"
+	"net/http"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"google.golang.org/protobuf/reflect/protoreflect"
+
+	"github.com/lowaa/go-server-kit/clock"
+)
+
+// Call is a call being served, as far as its headers tell.
+type Call struct {
+	// ID names the call in the log and in every error its caller is told.
+	ID string
+	// Procedure is the method's path, "/acme.v1.ThingService/GetThing".
+	Procedure string
+	// Method is the method in the schema.
+	Method protoreflect.MethodDescriptor
+
+	info  *connect.CallInfo
+	http  string
+	clock clock.Clock
+}
+
+type callKey struct{}
+
+func newCall(ctx context.Context, spec connect.Spec, clk clock.Clock) *Call {
+	info, ok := connect.CallInfoForServerContext(ctx)
+	if !ok {
+		info = &connect.CallInfo{}
+	}
+	c := &Call{ID: rand.Text(), Procedure: spec.Procedure, info: info, http: http.MethodPost, clock: clk}
+	c.Method, _ = spec.Schema.(protoreflect.MethodDescriptor)
+	if h, ok := connecthttp.ServerInfoForContext(ctx); ok {
+		c.http = h.HTTPMethod()
+	}
+	return c
+}
+
+// CallFrom is the call ctx belongs to; nil outside one.
+func CallFrom(ctx context.Context) *Call {
+	c, _ := ctx.Value(callKey{}).(*Call)
+	return c
+}
+
+// HTTPMethod is how the call came: POST, or GET for a method without side
+// effects. A call in the same process counts as a POST.
+func (c *Call) HTTPMethod() string { return c.http }
+
+// Header is a request header's value, empty when there is none.
+func (c *Call) Header(name string) string { return c.info.RequestHeader().Get(name) }
+
+// Headers are all of a request header's values.
+func (c *Call) Headers(name string) []string { return c.info.RequestHeader().Values(name) }
+
+// Cookie is a request cookie's value, empty when there is none.
+func (c *Call) Cookie(name string) string {
+	r := http.Request{Header: http.Header{"Cookie": c.Headers("Cookie")}}
+	cookie, err := r.Cookie(name)
+	if err != nil {
+		return ""
+	}
+	return cookie.Value
+}

@@ -78,12 +78,27 @@ func NewBrowserGuard(publicBaseURL string, validToken CSRFValidator, events Reco
 	return &BrowserGuard{origin: origin, validToken: validToken, events: events}, nil
 }
 
+// GuardedRequest is what a BrowserGuard looks at in a request, whatever
+// serves it.
+type GuardedRequest struct {
+	// Operation names what was called in the audit event: a route's path,
+	// an RPC's procedure. Never the raw URL, whose query can carry anything.
+	Operation string
+	Method    string
+	// Header is a request header's value, empty when there is none.
+	Header func(name string) string
+}
+
+func guardedRequest(ctx huma.Context) *GuardedRequest {
+	return &GuardedRequest{Operation: ctx.Operation().Path, Method: ctx.Method(), Header: ctx.Header}
+}
+
 // PublicWrites refuses a state-changing request to a Public operation that
 // did not come from the app's origin.
 func (g *BrowserGuard) PublicWrites(api huma.API) func(huma.Context, func(huma.Context)) {
 	return func(ctx huma.Context, next func(huma.Context)) {
 		if publicMarker.On(ctx.Operation()) && !isSafeMethod(ctx.Method()) {
-			if p := g.checkOrigin(ctx); p != nil {
+			if p := g.CheckOrigin(ctx.Context(), guardedRequest(ctx)); p != nil {
 				writeProblem(api, ctx, p)
 				return
 			}
@@ -92,24 +107,27 @@ func (g *BrowserGuard) PublicWrites(api huma.API) func(huma.Context, func(huma.C
 	}
 }
 
-// checkSessionWrite refuses a state-changing request authenticated by who's
-// session cookie unless it came from the app's origin and carries the
-// session's CSRF token. A session with no id -- issued before ids were --
-// has no token, so it cannot write: its owner signs in again.
-func (g *BrowserGuard) checkSessionWrite(ctx huma.Context, who *User) *Problem {
-	if p := g.checkOrigin(ctx); p != nil {
+// CheckSession refuses a request authenticated by who's session cookie
+// unless it came from the app's origin and carries the session's CSRF
+// token; nil accepts it. A session with no id -- issued before ids were --
+// has no token, so it is refused: its owner signs in again.
+//
+// It judges every request it is given: which ones need it (this package's
+// own middlewares ask for writes alone) is the caller's to say.
+func (g *BrowserGuard) CheckSession(ctx context.Context, r *GuardedRequest, who *User) *Problem {
+	if p := g.CheckOrigin(ctx, r); p != nil {
 		return p
 	}
-	if !g.validToken(who.SessionID, ctx.Header(CSRFHeader)) {
-		g.events.Record(ctx.Context(), audit.CSRFRefused,
-			"path", ctx.Operation().Path, "http_method", ctx.Method(), "user_id", who.ID, "legacy_session", who.SessionID == "")
+	if !g.validToken(who.SessionID, r.Header(CSRFHeader)) {
+		g.events.Record(ctx, audit.CSRFRefused,
+			"path", r.Operation, "http_method", r.Method, "user_id", who.ID, "legacy_session", who.SessionID == "")
 		return NewProblem(http.StatusForbidden, CodeCSRF, "this session's CSRF token is missing or wrong; sign in again")
 	}
 	return nil
 }
 
-// checkOrigin refuses a request whose Origin -- or, only when there is no
-// Origin, Referer -- is not the app's.
+// CheckOrigin refuses a request whose Origin -- or, only when there is no
+// Origin, Referer -- is not the app's; nil accepts it.
 //
 // With neither, it refuses too. Every browser
 // in use sends Origin on a POST, PUT, PATCH or DELETE, the app's own
@@ -119,10 +137,10 @@ func (g *BrowserGuard) checkSessionWrite(ctx huma.Context, who *User) *Problem {
 // only matter to a browser old enough to omit both -- exactly the one this
 // check must not wave through. An "Origin: null" (a sandboxed frame, a page
 // under no-referrer submitting a form) is present and not the app's.
-func (g *BrowserGuard) checkOrigin(ctx huma.Context) *Problem {
-	raw := ctx.Header("Origin")
+func (g *BrowserGuard) CheckOrigin(ctx context.Context, r *GuardedRequest) *Problem {
+	raw := r.Header("Origin")
 	if raw == "" {
-		raw = ctx.Header("Referer")
+		raw = r.Header("Referer")
 	}
 	got, ok := originOf(raw)
 	if ok && got == g.origin {
@@ -130,8 +148,8 @@ func (g *BrowserGuard) checkOrigin(ctx huma.Context) *Problem {
 	}
 	// The origin alone is logged, never raw: a Referer is a whole URL, and
 	// its query can carry what the page it came from was showing.
-	g.events.Record(ctx.Context(), audit.CrossOriginRefused,
-		"path", ctx.Operation().Path, "http_method", ctx.Method(), "origin", got, "had_origin", raw != "")
+	g.events.Record(ctx, audit.CrossOriginRefused,
+		"path", r.Operation, "http_method", r.Method, "origin", got, "had_origin", raw != "")
 	return NewProblem(http.StatusForbidden, CodeCrossOrigin, "this request did not come from this site")
 }
 

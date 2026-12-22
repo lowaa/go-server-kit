@@ -16,6 +16,8 @@
 ./web/httpx
 ./web/middleware
 ./web/server
+./web/rpc
+./web/rpc/rpctest
 ./llmusage
 ./llmusage/internal/pricegen
 ./llmusage/llmusagetest
