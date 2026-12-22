@@ -31,7 +31,7 @@
 ./llmusage/internal/pricegen 96.5
 ./llmusage/llmusagetest 100.0
 ./llmusage/pricing 100.0
-./objectstore 93.1
+./objectstore 93.5
 ./privacy/consent 89.8
 ./privacy/consent/consenttest 99.3
 ./privacy/dsr 86.5
