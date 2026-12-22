@@ -130,6 +130,38 @@ func TestLimits_AHandlerThatTakesTooLong(t *testing.T) {
 
 // A handler may take longer than the time to read: the read deadline must
 // not outlive the reading, as net/http would then cancel the call.
+func TestLimits_AMethodsOwnTimeIsItsAlone(t *testing.T) {
+	left := make(chan time.Duration, 2)
+	note := func(ctx context.Context) {
+		ends, _ := ctx.Deadline()
+		left <- time.Until(ends)
+	}
+	app := notesapp.New(t, &notesapp.Service{
+		Get: func(ctx context.Context, _ *notesv1.GetNoteRequest) (*notesv1.GetNoteResponse, error) {
+			note(ctx)
+			return &notesv1.GetNoteResponse{}, nil
+		},
+		Create: func(ctx context.Context, _ *notesv1.CreateNoteRequest) (*notesv1.CreateNoteResponse, error) {
+			note(ctx)
+			return &notesv1.CreateNoteResponse{}, nil
+		},
+	}, func(cfg *rpc.Config) {
+		cfg.LimitsFor = func(spec connect.Spec) *rpc.Limits {
+			if spec.Procedure == notesv1connect.NoteServiceCreateNoteProcedure {
+				return &rpc.Limits{Handle: time.Hour}
+			}
+			return nil
+		}
+	})
+	client := app.Client(t, app.Listen(t, false))
+	_, err := client.CreateNote(t.Context(), &notesv1.CreateNoteRequest{Note: &notesv1.Note{Title: "ok"}})
+	require.NoError(t, err)
+	assert.Greater(t, <-left, 30*time.Minute)
+	_, err = client.GetNote(t.Context(), &notesv1.GetNoteRequest{Id: "1"})
+	require.NoError(t, err)
+	assert.LessOrEqual(t, <-left, 30*time.Second)
+}
+
 func TestLimits_HandlingOutlivesTheReadLimit(t *testing.T) {
 	overBothVersions(t, func(t *testing.T, http2 bool) {
 		app := notesapp.New(t, &notesapp.Service{Get: func(ctx context.Context, _ *notesv1.GetNoteRequest) (*notesv1.GetNoteResponse, error) {
