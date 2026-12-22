@@ -64,6 +64,8 @@ func TestLocalSymlinks(t *testing.T) {
 	require.NoError(t, os.Symlink(out, shard))
 	_, err = b.Get(ctx, key)
 	require.Error(t, err)
+	_, err = b.Open(ctx, key)
+	require.Error(t, err)
 	require.Error(t, b.PutIfAbsent(ctx, key, strings.NewReader("x"), 1))
 	require.Error(t, b.Put(ctx, key, strings.NewReader("x"), 1, ""))
 	require.Error(t, b.Delete(ctx, key))
@@ -72,6 +74,8 @@ func TestLocalSymlinks(t *testing.T) {
 	require.NoError(t, os.Mkdir(shard, 0o700))
 	require.NoError(t, os.Symlink(target, filepath.Join(shard, leaf)))
 	_, err = b.Get(ctx, key)
+	require.Error(t, err)
+	_, err = b.Open(ctx, key)
 	require.Error(t, err)
 	require.Empty(t, keys(t, b))
 	err = b.PutIfAbsent(ctx, key, strings.NewReader("x"), 1)
@@ -82,6 +86,23 @@ func TestLocalSymlinks(t *testing.T) {
 	data, err := os.ReadFile(target)
 	require.NoError(t, err)
 	require.Equal(t, "outside", string(data))
+}
+
+func TestLocalSymlinkInsideRoot(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	b, err := NewLocal(dir)
+	require.NoError(t, err)
+	defer func() { _ = b.Close() }()
+	const key = "file"
+	require.NoError(t, b.PutIfAbsent(ctx, key, strings.NewReader("x"), 1))
+	object := filepath.Join(dir, objectPath(key))
+	require.NoError(t, os.Rename(object, object+".moved"))
+	require.NoError(t, os.Symlink(filepath.Base(object)+".moved", object))
+	_, err = b.Get(ctx, key)
+	require.ErrorIs(t, err, fs.ErrInvalid)
+	_, err = b.Open(ctx, key)
+	require.ErrorIs(t, err, fs.ErrInvalid)
 }
 
 type readerFunc func([]byte) (int, error)

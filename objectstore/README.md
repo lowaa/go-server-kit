@@ -16,6 +16,33 @@ stream and must supply exactly `size` bytes followed by EOF. A reader that
 can block needs its own way to unblock on cancellation, such as closing
 the writing end of a pipe. The store checks the context between reads.
 
+To read from the middle of an object, for example to serve HTTP range
+requests, use `Open(ctx, key)`. It returns an `io.ReadSeekCloser`, and a
+seek doesn't read the bytes it skips:
+
+```go
+func serve(w http.ResponseWriter, r *http.Request, objects objectstore.Opener, key string) error {
+    content, err := objects.Open(r.Context(), key)
+    if err != nil {
+        return err
+    }
+    defer func() { _ = content.Close() }()
+    // Set Content-Type first, or ServeContent reads the start to detect it.
+    w.Header().Set("Content-Type", "video/mp4")
+    http.ServeContent(w, r, "", time.Time{}, content)
+    return nil
+}
+```
+
+`Seek(0, io.SeekEnd)` returns the size. Seeking past the end is allowed and
+reading there returns `io.EOF`, as does any read of an empty object. Seeking
+before the start is an error. S3 makes a `HEAD` request on opening, then one
+`GET` at the first read and at the first read after each jump, so use `Get`
+to read a whole object. `Get` also verifies a checksum the service sends,
+which `Open` can't do for part of an object. If the object is replaced or deleted while it is
+open, local reads continue with the old bytes. S3 reads can fail, but never
+mix the two versions.
+
 ## Choose a backend
 
 For tests or local development, supply a dedicated directory on a filesystem
@@ -73,6 +100,7 @@ Request the narrowest interface the component needs.
 | Interface | Operations |
 |---|---|
 | `Bucket` | `PutIfAbsent` publishes a complete object only if the key is free. `Get` reports missing objects at open. |
+| `Opener` | `Open(ctx, key)` reads from any position. It reports missing objects at open. |
 | `Writer` | `Put(ctx, key, body, size, contentType)` allows replacement. Content type is sent to S3. Local storage keeps only the bytes. |
 | `Deleter` | `Delete(ctx, key)` succeeds for an absent key. |
 | `Lister` | `List(ctx, visit)` calls the visitor with each valid key and its modification time, stopping on the first error. Order is unspecified. |

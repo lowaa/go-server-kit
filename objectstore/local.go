@@ -147,6 +147,23 @@ func regularFile(dir *os.Root, name string) error {
 }
 
 func (l *Local) get(_ context.Context, key string) (io.ReadCloser, error) {
+	return l.openFile(key)
+}
+
+func (l *Local) open(_ context.Context, key string) (content, int64, error) {
+	f, err := l.openFile(key)
+	if err != nil {
+		return nil, 0, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, 0, err
+	}
+	return f, info.Size(), nil
+}
+
+func (l *Local) openFile(key string) (*os.File, error) {
 	dir, name, err := l.parent(key, false)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNotFound

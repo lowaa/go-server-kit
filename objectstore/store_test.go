@@ -6,11 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"math"
+	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -65,6 +70,7 @@ func conformance(t *testing.T, b *Store) {
 		require.Empty(t, read(t, b, "empty"))
 	})
 	t.Run("Streaming", func(t *testing.T) { streaming(t, b) })
+	t.Run("Open", func(t *testing.T) { seeking(t, b) })
 	t.Run("Publication", func(t *testing.T) { publication(t, b) })
 	t.Run("InvalidKeys", func(t *testing.T) { invalidKeys(t, b) })
 	t.Run("Pagination", func(t *testing.T) { pagination(t, b) })
@@ -184,6 +190,8 @@ func invalidKeys(t *testing.T, b *Store) {
 		require.ErrorIs(t, v.Put(ctx, k, strings.NewReader(""), 0, ""), ErrInvalidKey, k)
 		_, err := v.Get(ctx, k)
 		require.ErrorIs(t, err, ErrInvalidKey, k)
+		_, err = v.Open(ctx, k)
+		require.ErrorIs(t, err, ErrInvalidKey, k)
 		require.ErrorIs(t, v.Delete(ctx, k), ErrInvalidKey, k)
 	}
 }
@@ -255,4 +263,118 @@ func publication(t *testing.T, b *Store) {
 	require.NoError(t, v.Put(t.Context(), "replace", strings.NewReader("old"), 3, "text/plain"))
 	require.ErrorIs(t, v.Put(t.Context(), "replace", strings.NewReader("x"), 2, "text/plain"), ErrSize)
 	require.Equal(t, "old", read(t, v, "replace"))
+}
+
+func seeking(t *testing.T, b *Store) {
+	const data = "0123456789"
+	ctx := t.Context()
+	id := uuid.New()
+	v := b.ForTenant(id)
+	require.NoError(t, v.PutIfAbsent(ctx, "digits", strings.NewReader(data), int64(len(data))))
+	require.NoError(t, v.PutIfAbsent(ctx, "empty", strings.NewReader(""), 0))
+	open := func(t *testing.T, o Opener, key string) io.ReadSeekCloser {
+		t.Helper()
+		r, err := o.Open(ctx, key)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = r.Close() })
+		return r
+	}
+	t.Run("Seeks", func(t *testing.T) {
+		require.NoError(t, iotest.TestReader(open(t, v, "digits"), []byte(data)))
+		require.NoError(t, iotest.TestReader(open(t, b, id.String()+"/digits"), []byte(data)))
+	})
+	t.Run("PastEnd", func(t *testing.T) {
+		for key, size := range map[string]int64{"digits": int64(len(data)), "empty": 0} {
+			r := open(t, v, key)
+			end, err := r.Seek(0, io.SeekEnd)
+			require.NoError(t, err)
+			require.Equal(t, size, end)
+			for _, offset := range []int64{size, size + 1, math.MaxInt64} {
+				pos, err := r.Seek(offset, io.SeekStart)
+				require.NoError(t, err)
+				require.Equal(t, offset, pos)
+				n, err := r.Read(make([]byte, 1))
+				require.Zero(t, n)
+				require.Equal(t, io.EOF, err)
+			}
+			_, err = r.Seek(-1, io.SeekStart)
+			require.Error(t, err)
+			_, err = r.Seek(0, io.SeekStart)
+			require.NoError(t, err)
+			got, err := io.ReadAll(r)
+			require.NoError(t, err)
+			require.Equal(t, data[:size], string(got))
+		}
+	})
+	t.Run("ServeContent", func(t *testing.T) {
+		for _, tc := range []struct {
+			key, ranges, body string
+			status            int
+		}{
+			{"digits", "", data, http.StatusOK},
+			{"digits", "bytes=7-8", "78", http.StatusPartialContent},
+			{"digits", "bytes=7-", "789", http.StatusPartialContent},
+			{"digits", "bytes=-2", "89", http.StatusPartialContent},
+			{"digits", "bytes=10-", "", http.StatusRequestedRangeNotSatisfiable},
+			{"empty", "", "", http.StatusOK},
+		} {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Range", tc.ranges)
+			w := httptest.NewRecorder()
+			http.ServeContent(w, req, "", time.Time{}, open(t, v, tc.key))
+			require.Equal(t, tc.status, w.Code, tc.ranges)
+			if tc.status != http.StatusRequestedRangeNotSatisfiable {
+				require.Equal(t, tc.body, w.Body.String(), tc.ranges)
+			}
+		}
+	})
+	t.Run("Missing", func(t *testing.T) {
+		_, err := v.Open(ctx, "absent")
+		require.ErrorIs(t, err, ErrNotFound)
+		_, err = b.ForTenant(uuid.New()).Open(ctx, "digits")
+		require.ErrorIs(t, err, ErrNotFound)
+	})
+	t.Run("Cancel", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(ctx)
+		r, err := v.Open(ctx, "digits")
+		require.NoError(t, err)
+		_, err = r.Read(make([]byte, 1))
+		require.NoError(t, err)
+		cancel()
+		_, err = r.Read(make([]byte, 1))
+		require.ErrorIs(t, err, context.Canceled)
+		require.NoError(t, r.Close())
+		_, err = v.Open(ctx, "digits")
+		require.ErrorIs(t, err, context.Canceled)
+	})
+	t.Run("Closed", func(t *testing.T) {
+		for _, started := range []bool{false, true} {
+			r := open(t, v, "digits")
+			if started {
+				_, err := r.Read(make([]byte, 1))
+				require.NoError(t, err)
+			}
+			require.NoError(t, r.Close())
+			_, err := r.Read(make([]byte, 1))
+			require.ErrorIs(t, err, fs.ErrClosed)
+		}
+	})
+	t.Run("Replaced", func(t *testing.T) {
+		require.NoError(t, v.Put(ctx, "changing", strings.NewReader("old bytes"), 9, ""))
+		r := open(t, v, "changing")
+		require.NoError(t, v.Put(ctx, "changing", strings.NewReader("new bytes"), 9, ""))
+		_, err := r.Seek(4, io.SeekStart)
+		require.NoError(t, err)
+		_, err = io.ReadAll(r)
+		if _, local := b.store.(*Local); local {
+			require.NoError(t, err)
+			_, err = r.Seek(0, io.SeekStart)
+			require.NoError(t, err)
+			got, err := io.ReadAll(r)
+			require.NoError(t, err)
+			require.Equal(t, "old bytes", string(got))
+		} else {
+			require.Error(t, err)
+		}
+	})
 }
