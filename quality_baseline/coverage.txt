@@ -5,13 +5,13 @@
 ./auth/audit/audittest 100.0
 ./auth/auth 90.1
 ./auth/authn 98.9
-./auth/authn/authntest 90.1
+./auth/authn/authntest 90.8
 ./auth/clientip 96.0
 ./auth/email 85.1
 ./auth/login 88.8
 ./auth/login/logintest 93.3
 ./auth/ratelimit 98.7
-./clock 84.7
+./clock 95.3
 ./clock/clocktest 100.0
 ./db/cmd/dbtool 80.6
 ./db/cmd/demo-api 0.0
@@ -53,5 +53,8 @@
 ./throttle 91.6
 ./web/httpx 100.0
 ./web/middleware 98.3
+./web/rpc 96.6
+./web/rpc/internal/notesapp 97.4
+./web/rpc/rpctest 93.3
 ./web/server 100.0
-total 92.2
+total 92.6
