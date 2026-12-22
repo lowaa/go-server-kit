@@ -13,7 +13,7 @@
 ./clock 88.9
 ./db/cmd/dbtool 100.0
 ./db/internal/migrationgen 100.0
-./deidentify 82.4
+./deidentify 82.7
 ./llmclient 100.0
 ./llmclient/deidentifying 100.0
 ./llmusage 100.0
