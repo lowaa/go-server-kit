@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"net/textproto"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -103,6 +105,17 @@ func TestErrorsLoseQuotedInputWhateverTheKey(t *testing.T) {
 	assert.Equal(t, `conflict: a measurement type named "[redacted]" already exists (db)`, rec["err"])
 	assert.Equal(t, rec["err"], rec["weird_key"])
 	assert.Equal(t, rec["err"], rec["reason"])
+}
+
+func TestErrorsLoseWhatALibraryQuotesUnquoted(t *testing.T) {
+	refused := fmt.Errorf("invite %q: %w", "Ann", &textproto.Error{Code: 550, Msg: "<ann@example.com>: user unknown"})
+	logger, buf := newLogger(t, &Config{})
+	logger.Error("x", "err", refused, "weird_key", refused,
+		"cause", &url.Error{Op: "Get", URL: "https://example.com/ann", Err: errors.New("refused")})
+	rec := lastRecord(t, buf)
+	assert.Equal(t, `invite "[redacted]": smtp: reply 550`, rec["err"])
+	assert.Equal(t, rec["err"], rec["weird_key"])
+	assert.Equal(t, `Get "[redacted]": refused`, rec["cause"], "a URL's path is redacted too")
 }
 
 func TestQuotedWithEscapes(t *testing.T) {

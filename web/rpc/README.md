@@ -170,7 +170,7 @@ A handler returns the app's own errors. One registered in `Errors` reaches the c
 | a `*connect.Error` | it, as it is |
 | anything else, a panic, or another service's error | `internal`, and a request id |
 
-The log has the whole error under the same `request_id`, except what could quote the request: a request's own errors are logged by code and rule alone. `err` is logged as the error value, so a `slog.Handler` can find a library's error in it with `errors.As` and leave out what that quotes, as a Postgres error can quote a value.
+The log has the whole error under the same `request_id`, except what could quote the request: a request's own errors are logged by code and rule alone. `err` is logged as the error value, so a `slog.Handler` can find a library's error in it with `errors.As` and leave out what that quotes, as a Postgres error can quote a value: [`logsafe`](../../logsafe/README.md) has one.
 
 Validation rules in the schema ([protovalidate](https://protovalidate.com)) are checked before the handler runs, and answered as `invalid` with a field for each.
 
