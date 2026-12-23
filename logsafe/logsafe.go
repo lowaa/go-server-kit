@@ -15,7 +15,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"reflect"
-	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -162,17 +162,27 @@ func isPgxEncodeError(err error) bool {
 	return strings.HasPrefix(msg, "unable to encode ") && strings.Contains(msg, " format for ") && errors.Unwrap(err) != nil
 }
 
-// errorCode is what an oauth2 error code looks like. The server writes it, so
-// anything else could be a sentence, or an address.
-var errorCode = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+// oauth2Codes are the error codes a token endpoint may answer with, from the
+// OAuth and OpenID Connect specifications. The server chooses what it sends,
+// so any other could be a name or an account.
+var oauth2Codes = []string{
+	"invalid_request", "invalid_client", "invalid_grant", "unauthorized_client", "unsupported_grant_type", "invalid_scope",
+	"access_denied", "server_error", "temporarily_unavailable",
+	"interaction_required", "login_required", "consent_required",
+	"authorization_pending", "slow_down", "expired_token",
+	"invalid_target", "invalid_dpop_proof", "use_dpop_nonce",
+}
 
 func oauth2Text(e *oauth2.RetrieveError) string {
 	s := "oauth2: token request refused"
 	if e.Response != nil {
 		s += ": status " + strconv.Itoa(e.Response.StatusCode)
 	}
-	if errorCode.MatchString(e.ErrorCode) {
+	switch {
+	case slices.Contains(oauth2Codes, e.ErrorCode):
 		s += ": " + e.ErrorCode
+	case e.ErrorCode != "":
+		s += ": unregistered error code"
 	}
 	return s
 }

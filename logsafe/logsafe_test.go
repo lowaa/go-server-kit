@@ -54,9 +54,9 @@ func TestTextWritesALibrarysErrorByItsCodes(t *testing.T) {
 			},
 			"oauth2: token request refused: status 400: invalid_grant",
 		},
-		"oauth2, a code that isn't one": {
-			&oauth2.RetrieveError{Response: &http.Response{StatusCode: http.StatusForbidden}, ErrorCode: canary},
-			"oauth2: token request refused: status 403",
+		"oauth2, a code of the server's own": {
+			&oauth2.RetrieveError{Response: &http.Response{StatusCode: http.StatusForbidden}, ErrorCode: "olive"},
+			"oauth2: token request refused: status 403: unregistered error code",
 		},
 		"oauth2, no response": {&oauth2.RetrieveError{Body: []byte(canary)}, "oauth2: token request refused"},
 		"url": {

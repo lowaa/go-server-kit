@@ -17,7 +17,7 @@ Pass that handler to everything that logs, this module's packages included. Ever
 | Postgres (`pgconn.PgError`) | `postgres: SQLSTATE 23505, constraint person_email_key, table person` |
 | pgx, an argument it can't encode, or a connection string it can't parse | `postgres: unable to encode an argument`, `postgres: invalid connection string` |
 | A mail server's reply (`textproto.Error`) | `smtp: reply 550` |
-| A token endpoint (`oauth2.RetrieveError`) | `oauth2: token request refused: status 400: invalid_grant` |
+| A token endpoint (`oauth2.RetrieveError`) | `oauth2: token request refused: status 400: invalid_grant`; a code the OAuth specifications don't have is left out |
 | `url.Error` | `Post "https://id.example.com/token": ...`, without user, query or fragment |
 | `strconv`, `encoding/json` and `time` parse errors | the function, type or layout, without the value |
 
