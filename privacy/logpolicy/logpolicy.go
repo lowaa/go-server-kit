@@ -20,6 +20,8 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+
+	"github.com/lowaa/go-server-kit/logsafe"
 )
 
 // Action is what a rule does to the value of a matching attribute.
@@ -40,7 +42,8 @@ const (
 	// RedactQuoted replaces every double-quoted substring with "[redacted]".
 	// Go's %q is how this code base prints an input value into an error
 	// ("... named %q already exists"), so this removes the value and keeps
-	// the shape of the message.
+	// the shape of the message. An error value first loses what a library
+	// quotes in it without such quotes (package logsafe).
 	RedactQuoted
 )
 
@@ -179,7 +182,7 @@ func (h *Handler) apply(a slog.Attr) (slog.Attr, bool) {
 	case TruncateIP:
 		return slog.String(a.Key, truncateIP(a.Value.String())), true
 	default:
-		return slog.String(a.Key, redactQuoted(a.Value.String())), true
+		return slog.String(a.Key, redactQuoted(safeText(a.Value))), true
 	}
 }
 
@@ -192,11 +195,23 @@ func ruleKey(k string) string {
 }
 
 func isError(v slog.Value) bool {
-	if v.Kind() != slog.KindAny {
-		return false
-	}
-	_, ok := v.Any().(error)
+	_, ok := asError(v)
 	return ok
+}
+
+func asError(v slog.Value) (error, bool) {
+	if v.Kind() != slog.KindAny {
+		return nil, false
+	}
+	err, ok := v.Any().(error)
+	return err, ok
+}
+
+func safeText(v slog.Value) string {
+	if err, ok := asError(v); ok {
+		return logsafe.Text(err)
+	}
+	return v.String()
 }
 
 func (h *Handler) pseudonym(s string) string {

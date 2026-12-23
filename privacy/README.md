@@ -137,7 +137,7 @@ A sibling of [`auth`](../auth/README.md) and [`db`](../db/README.md), in the sam
 | `inventory` | The data inventory schema, loader, validator, CI checks, and the generator for legal-document fragments | none outside the standard library and a YAML parser |
 | `telemetry` | The policy the otel proxy applies to a browser's OTLP/JSON: rebuilds logs from the records and attributes each tier permits (operational attributes, consented attribute tiers, consented event catalogs), and failed-request spans. No transport, no consent dependency: an app hands it a `Granted` function per tier | standard library |
 | `otelproxy` | The proxy's handler shell: per-client rate limit, body limit, forward cap, protobuf or JSON forwarding, huma routes. The app supplies the policies, `Identify` and its authentication marker | `telemetry`, `auth/clientip`, `auth/ratelimit`, huma |
-| `logpolicy` | An `slog.Handler` wrapper that drops, hashes or truncates attributes by per-app rules | standard library |
+| `logpolicy` | An `slog.Handler` wrapper that drops, hashes or truncates attributes by per-app rules | `logsafe` |
 | `otellog` | A service's log handler: a local copy and an OTLP export, both through `logpolicy`, the exported one tagged with the operational tier | `logpolicy`, the OTel log SDK |
 | `retention` | "Delete rows older than N, in bounded batches, per tenant, as the app role" | `db` |
 
@@ -672,8 +672,10 @@ covered without touching its call sites. Decisions:
 - **Never logged:** keys `body`, `request_body`, `response_body`, `payload`,
   and credentials (`password`, `token`, `authorization`, `cookie`, ...). The
   defaults cannot be removed by an app, only added to.
-- **Errors are redacted at the log boundary:** any `error`-typed attribute,
-  and the keys `err`, `error`, `cause` and `reason`, have double-quoted
+- **Errors are redacted at the log boundary:** an attribute that
+  is an `error` first loses what a library quotes in it ([`logsafe`](../logsafe/README.md):
+  a mail server's reply, a token endpoint's answer). Then it, and any value
+  under the keys `err`, `error`, `cause` and `reason`, has its double-quoted
   substrings replaced with `"[redacted]"`. This code base prints input into
   errors with `%q` (`a measurement type named %q already exists`), so the
   value goes and the message keeps its shape. The error text itself is left
