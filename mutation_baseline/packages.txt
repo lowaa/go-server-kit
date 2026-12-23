@@ -1,7 +1,8 @@
 # The packages mutation.sh mutates by default, one package directory a line,
 # relative to the module root (./db/engine). Not a pattern: ./db/... isn't
-# one. Add a package here with its first tests, then run
-# `./mutation.sh --rebaseline --packages=<it>` to start its ratchet.
+# one. Add a package here with its first tests. Its baseline is recorded in
+# work on mutation testing, never for a pull request about something else:
+# `./mutation.sh --rebaseline --packages=<it>`.
 #
 # Left out:
 # - Packages whose tests start Postgres (most of db, settings/pgstore,
