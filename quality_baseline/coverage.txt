@@ -7,7 +7,7 @@
 ./auth/authn 98.9
 ./auth/authn/authntest 90.8
 ./auth/clientip 96.0
-./auth/email 85.1
+./auth/email 89.7
 ./auth/login 88.8
 ./auth/login/logintest 93.3
 ./auth/ratelimit 98.7
@@ -31,6 +31,7 @@
 ./llmusage/internal/pricegen 96.5
 ./llmusage/llmusagetest 100.0
 ./llmusage/pricing 100.0
+./logsafe 100.0
 ./objectstore 94.6
 ./privacy/consent 89.8
 ./privacy/consent/consenttest 99.3
@@ -40,7 +41,7 @@
 ./privacy/inventory/inventorytest 90.5
 ./privacy/legaldocs 93.1
 ./privacy/legaldocs/legaldocstest 89.5
-./privacy/logpolicy 96.1
+./privacy/logpolicy 96.3
 ./privacy/otellog 92.3
 ./privacy/otelproxy 89.0
 ./privacy/retention 92.5
@@ -57,4 +58,4 @@
 ./web/rpc/internal/notesapp 97.4
 ./web/rpc/rpctest 93.3
 ./web/server 100.0
-total 92.7
+total 92.8

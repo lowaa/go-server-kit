@@ -672,8 +672,8 @@ covered without touching its call sites. Decisions:
 - **Never logged:** keys `body`, `request_body`, `response_body`, `payload`,
   and credentials (`password`, `token`, `authorization`, `cookie`, ...). The
   defaults cannot be removed by an app, only added to.
-- **Errors are redacted at the log boundary:** an attribute that
-  is an `error` first loses what a library quotes in it ([`logsafe`](../logsafe/README.md):
+- **Errors are redacted at the log boundary:** an attribute that is an `error`
+  first loses what a library quotes in it ([`logsafe`](../logsafe/README.md):
   a mail server's reply, a token endpoint's answer). Then it, and any value
   under the keys `err`, `error`, `cause` and `reason`, has its double-quoted
   substrings replaced with `"[redacted]"`. This code base prints input into
