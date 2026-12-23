@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
@@ -24,35 +26,82 @@ type S3Config struct {
 	AccessKey    string
 	SecretKey    string
 	SessionToken string
+	// Credentials replaces the key pair with credentials that can renew
+	// themselves, such as an instance profile or container role. Set one
+	// or the other, not both.
+	Credentials aws.CredentialsProvider
+	// UploadChecksum sends a CRC32 trailer with each upload. It requires
+	// an HTTPS endpoint and a service that accepts aws-chunked uploads.
+	UploadChecksum bool
 }
 
 type S3 struct {
 	Store
-	client *s3.Client
-	bucket string
+	client   *s3.Client
+	bucket   string
+	checksum bool
 }
 
 // NewS3 uses path-style addressing. It makes no requests until first use.
 func NewS3(cfg *S3Config) (*S3, error) {
+	return newS3(cfg, nil)
+}
+
+// newS3 lets tests trust their own TLS certificates.
+func newS3(cfg *S3Config, httpClient *http.Client) (*S3, error) {
 	u, err := url.Parse(cfg.Endpoint)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("objectstore: expected an HTTP or HTTPS endpoint")
 	}
-	if cfg.Bucket == "" || cfg.Bucket == "." || cfg.Bucket == ".." || strings.ContainsAny(cfg.Bucket, "/:\\") || cfg.AccessKey == "" || cfg.SecretKey == "" {
-		return nil, errors.New("objectstore: bucket and credentials required")
+	if cfg.UploadChecksum && u.Scheme != "https" {
+		// The SDK sends a checksum for a body it can't rewind only as a
+		// trailer, and only over TLS.
+		return nil, errors.New("objectstore: upload checksums require an HTTPS endpoint")
+	}
+	if cfg.Bucket == "" || cfg.Bucket == "." || cfg.Bucket == ".." || strings.ContainsAny(cfg.Bucket, "/:\\") {
+		return nil, errors.New("objectstore: bucket required")
+	}
+	creds, err := credentialsFor(cfg)
+	if err != nil {
+		return nil, err
 	}
 	region := cfg.Region
 	if region == "" {
 		region = "us-east-1"
 	}
-	client := s3.New(s3.Options{
-		BaseEndpoint: aws.String(cfg.Endpoint), UsePathStyle: true, Region: region,
-		Credentials:                credentials.NewStaticCredentialsProvider(cfg.AccessKey, cfg.SecretKey, cfg.SessionToken),
+	options := s3.Options{
+		BaseEndpoint: aws.String(cfg.Endpoint), UsePathStyle: true, Region: region, Credentials: creds,
 		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
-	})
-	b := &S3{client: client, bucket: cfg.Bucket}
+	}
+	if httpClient != nil {
+		options.HTTPClient = httpClient
+	}
+	b := &S3{client: s3.New(options), bucket: cfg.Bucket, checksum: cfg.UploadChecksum}
 	b.store = b
 	return b, nil
+}
+
+const renewBefore = 5 * time.Minute
+
+func credentialsFor(cfg *S3Config) (aws.CredentialsProvider, error) {
+	keyed := cfg.AccessKey != "" || cfg.SecretKey != "" || cfg.SessionToken != ""
+	switch {
+	case cfg.Credentials != nil && keyed:
+		return nil, errors.New("objectstore: set either a key pair or a credentials provider, not both")
+	case cfg.Credentials != nil:
+		// The S3 client asks for credentials on every request. Renewing
+		// early keeps a request signed just before expiry from being
+		// refused in flight. An existing cache keeps the app's settings.
+		if cache, ok := cfg.Credentials.(*aws.CredentialsCache); ok {
+			return cache, nil
+		}
+		return aws.NewCredentialsCache(cfg.Credentials, func(o *aws.CredentialsCacheOptions) {
+			o.ExpiryWindow = renewBefore
+		}), nil
+	case cfg.AccessKey == "" || cfg.SecretKey == "":
+		return nil, errors.New("objectstore: credentials required")
+	}
+	return credentials.NewStaticCredentialsProvider(cfg.AccessKey, cfg.SecretKey, cfg.SessionToken), nil
 }
 
 func code(err error) string {
@@ -102,6 +151,10 @@ func (s *S3) put(ctx context.Context, key string, body io.Reader, size int64, co
 	}
 	if exclusive {
 		in.IfNoneMatch = aws.String("*")
+	}
+	if s.checksum {
+		// Object Lock retention requires a checksum on every upload.
+		in.ChecksumAlgorithm = types.ChecksumAlgorithmCrc32
 	}
 	_, err := s.client.PutObject(ctx, in, func(o *s3.Options) {
 		// A non-seekable body cannot be hashed before sending or replayed.
