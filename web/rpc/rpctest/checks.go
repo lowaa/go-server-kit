@@ -33,6 +33,10 @@ type App struct {
 	// Origin is the app's public base URL. A Public method that browsers
 	// call needs it.
 	Origin string
+	// Header is what every call carries, whoever makes it: which record it is
+	// about, for an app that reads that from a header. A Caller can't replace
+	// it.
+	Header http.Header
 }
 
 // Caller is one kind of caller: nobody, a user, an admin.
@@ -42,6 +46,18 @@ type Caller struct {
 	Header http.Header
 	// May is which methods it may call (Methods).
 	May func(md protoreflect.MethodDescriptor) bool
+	// Refusal is the error, one of the app's rpc.Errors, that a method it may
+	// not call must refuse it with: a "not found", say, that keeps to itself
+	// that there is something to find. nil, and a nil from it, is either of
+	// unauthenticated and not permitted.
+	Refusal func(md protoreflect.MethodDescriptor) error
+}
+
+func (c *Caller) refusal(md protoreflect.MethodDescriptor) error {
+	if c.Refusal == nil {
+		return nil
+	}
+	return c.Refusal(md)
 }
 
 // Methods are those whose option has one of values: what a Caller may call.
@@ -64,10 +80,16 @@ func Methods[E interface {
 }
 
 // CheckAccess checks every method against every caller: refused, as
-// unauthenticated or not permitted, unless it May. The refusal has to come
-// before the request is read, as what is sent isn't a readable one: an
-// admitted caller is told so. No handler of a unary or server-streaming
-// method runs, then. One that takes a stream runs until its first Receive.
+// unauthenticated or not permitted, or with its Refusal, unless it May. The
+// refusal has to come before the request is read, as what is sent isn't a
+// readable one: an admitted caller is told so. No handler of a unary or
+// server-streaming method runs, then. One that takes a stream runs until its
+// first Receive.
+//
+// A Refusal that isn't about the caller, a "not found", would also be the
+// answer were the thing really missing. So it only counts when the method
+// admits another of callers, about the same thing: put what the calls are
+// about in App.Header, and only who is calling in Caller.Header.
 func CheckAccess(app *App, callers ...*Caller) *sectest.Report {
 	r := &sectest.Report{}
 	for spec := range app.Server.Connect().Specs() {
@@ -76,18 +98,35 @@ func CheckAccess(app *App, callers ...*Caller) *sectest.Report {
 			r.Addf(spec.Procedure+": has a schema", false, "it has none")
 			continue
 		}
-		for _, c := range callers {
-			for _, get := range methodsOf(spec) {
-				err := app.call(spec, c.Header, get)
-				if c.May(md) {
-					r.Addf(name(spec, get)+": admits "+c.Name, errors.Is(err, rpc.ErrUnreadable), "want it admitted, and its request unreadable; got %v", err)
-				} else {
-					r.Addf(name(spec, get)+": refuses "+c.Name, refused(err), "want unauthenticated or permission_denied; got %v", err)
-				}
-			}
+		for _, get := range methodsOf(spec) {
+			app.checkAccess(r, spec, md, get, callers)
 		}
 	}
 	return r
+}
+
+func (app *App) checkAccess(r *sectest.Report, spec connect.Spec, md protoreflect.MethodDescriptor, get bool, callers []*Caller) {
+	at := name(spec, get)
+	answers := make([]error, len(callers))
+	someoneIn := false
+	for i, c := range callers {
+		answers[i] = app.call(spec, c.Header, get)
+		someoneIn = someoneIn || (c.May(md) && errors.Is(answers[i], rpc.ErrUnreadable))
+	}
+	for i, c := range callers {
+		err, want := answers[i], c.refusal(md)
+		switch {
+		case c.May(md):
+			r.Addf(at+": admits "+c.Name, errors.Is(err, rpc.ErrUnreadable), "want it admitted, and its request unreadable; got %v", err)
+		case want == nil:
+			r.Addf(at+": refuses "+c.Name, refused(err), "want unauthenticated or permission_denied; got %v", err)
+		case errors.Is(err, rpc.ErrUnreadable) || !errors.Is(err, want):
+			r.Addf(at+": refuses "+c.Name, false, "want %q, as one of the app's rpc.Errors; got %v", want, err)
+		default:
+			r.Addf(at+": refuses "+c.Name, refused(err) || someoneIn,
+				"%q proves nothing: no other caller is admitted, so what the call is about (App.Header) may really be missing", err)
+		}
+	}
 }
 
 // AssertAccess is CheckAccess, failing t on each broken guarantee.
@@ -213,7 +252,7 @@ func (app *App) call(spec connect.Spec, header http.Header, get bool) error {
 		opts = append(opts, connecthttp.WithHTTPGet())
 	}
 	client, err := rpc.NewClient(&rpc.ClientConfig{Transport: connecthttp.NewTransport(inProcess{app.Handler}, base, opts...),
-		Interceptors: []connect.ClientInterceptor{with(header)}})
+		Errors: app.Server.Errors(), Interceptors: []connect.ClientInterceptor{with(header), with(app.Header)}})
 	if err != nil {
 		return err
 	}

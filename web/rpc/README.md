@@ -50,6 +50,34 @@ httpServer.OnShutdown(srv.EndStreams)
 
 **Who is calling** is decided from the headers, before the request is read. `NewUsers` takes a session cookie or a bearer token, and `authn.UserFromContext` finds the user. `NewBearer` takes tokens alone, for machines. An app with another kind of credential implements `Authenticator`.
 
+**Access by record.** Often it depends on which record a call is about. Send that in a header, not in the message, and access is still decided before the message is read. Say what the call does there in the method's option. Three parts, none of them more than the types above:
+
+```go
+// 1. The Authenticator wraps the kit's: who is calling, then what they are to that record.
+func (a members) Authenticate(ctx context.Context, call *rpc.Call) (context.Context, error) {
+	ctx, err := a.Users.Authenticate(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	m, err := a.find(ctx, call.Header("Notes-Notebook")) // ErrNoNotebook for a stranger, and for none
+	if err != nil {
+		return nil, err
+	}
+	return context.WithValue(ctx, memberKey{}, m), nil
+}
+
+// 2. A rule for each value of the option.
+Access: rpc.NewAccess(notesv1.E_Action, map[notesv1.Action]*rpc.Rule{
+	notesv1.Action_ACTION_READ:  may(notesv1.Action_ACTION_READ), // rpc.Allow: memberFrom(ctx).May(action), or ErrForbidden
+	notesv1.Action_ACTION_WRITE: may(notesv1.Action_ACTION_WRITE),
+}),
+
+// 3. A handler takes the member, and the notebook with it, from its context.
+m := memberFrom(ctx)
+```
+
+An app with a second option can read it in either place, from `rpc.CallFrom(ctx).Method.Options()`. A stream is admitted again as it runs, but its handler keeps what the first admission found. `internal/notesapp/notebooks.go` is a whole one, and `notebooks_test.go` its tests.
+
 **Middleware** in front of it needs an `Unwrap` method on any `http.ResponseWriter` it wraps, or calls have no read or write limit. The server logs an error when that happens.
 
 ## Browsers
@@ -75,6 +103,59 @@ const transport = createConnectTransport({
     return next(req);
   }],
 });
+```
+
+## Plain routes
+
+Uploads and downloads stay plain HTTP. A `Route` holds one to the same rules as a call: the `Authenticator`, the origin and CSRF checks, a request id, the log line, and the errors below.
+
+```go
+srv.Route(
+	&rpc.Route{Pattern: "POST /files", Rule: rpc.Authenticated(), Serve: files.upload},
+	&rpc.Route{Pattern: "GET /files/{id}", Rule: rpc.Authenticated(), Linked: true, Serve: files.download},
+) // before Mount, which serves them and fails when one is incomplete
+
+func (f *files) download(w http.ResponseWriter, r *http.Request) error {
+	file, err := f.open(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return err // as a method would: ErrNoFile is a 404 with its code
+	}
+	defer func() { _ = file.Close() }()
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", "attachment")
+	http.ServeContent(w, r, "", file.Modified, file)
+	return nil
+}
+```
+
+- **Errors** are JSON in the shape Connect gives a call's, with the code's HTTP status. `rpc.CallFrom` has the request id. One returned after the answer has begun cuts the connection, so half a file never passes for a whole one.
+- **Limits are the route's own**, as a file needs others than a message: `http.MaxBytesReader`, whose error is answered as `too_large`, and the `http.Server`'s times, which `http.ResponseController` moves.
+- **The log** names the pattern, never the path. There is no span or metric.
+
+**`Linked`** is for a GET that a page links to or shows (`<a href>`, `<img src>`). A browser sends no `Origin` and no CSRF token with those, so an ordinary route refuses them. A `Linked` one goes by `Sec-Fetch-Site` instead:
+
+| `Sec-Fetch-Site` | |
+|---|---|
+| `same-origin` | admitted: the app's own page |
+| `none` | admitted: typed, bookmarked, or opened from another program |
+| `same-site` | refused: a sister subdomain may be another app |
+| `cross-site`, or anything else | refused, a link in webmail included: link to the app's page instead |
+| missing | admitted: the browser is too old to say |
+
+Who is calling and the route's rule are checked as ever. Two things are the app's to keep:
+
+- **A `Linked` route must not change anything a user would mind being triggered.** An old browser lets another site trigger it.
+- **A file a user supplied** goes out with `X-Content-Type-Options: nosniff`, and as an attachment or with a type the app chose. Otherwise an uploaded page runs as the app's own.
+
+A page reads a failed `fetch` of one with the schema below:
+
+```ts
+import { fromBinary } from "@bufbuild/protobuf";
+import { base64Decode } from "@bufbuild/protobuf/wire";
+
+const body = await res.json(); // { code, message, details: [{ type, value }] }
+const detail = body.details?.find((d) => d.type === "serverkit.rpc.v1.ErrorDetail");
+const { code, requestId } = fromBinary(ErrorDetailSchema, base64Decode(detail.value));
 ```
 
 ## Errors
@@ -203,6 +284,21 @@ rpctest.AssertAccess(t, app,
 rpctest.AssertBrowser(t, app, &rpctest.Browser{SessionCookie: "notes_session", Credentials: creds,
 	May: rpctest.Methods(notesv1.E_Access, notesv1.Access_ACCESS_USER)})
 ```
+
+A refusal is "unauthenticated" or "permission denied". An app that tells an outsider "not found", so as not to confirm that something exists, says so for that caller:
+
+```go
+app.Header = http.Header{"Notes-Notebook": {notebook.ID}} // what every call is about, whoever makes it
+rpctest.AssertAccess(t, app,
+	&rpctest.Caller{Name: "an outsider", Header: bearer(outsider), May: none,
+		Refusal: func(protoreflect.MethodDescriptor) error { return notes.ErrNoNotebook }},
+	&rpctest.Caller{Name: "a member", Header: bearer(member), May: all},
+)
+```
+
+It has to be that very error, and the same method has to admit another of the callers about the same thing. Otherwise the notebook may really be missing, and the check fails.
+
+The checks don't cover plain routes, which have no schema to walk. Test those over HTTP.
 
 ## Schema rules
 

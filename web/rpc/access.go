@@ -81,10 +81,14 @@ func (s *Server) admit(ctx context.Context, call *Call) (context.Context, error)
 	if rule == nil {
 		return nil, errors.New("rpc: no rule for " + call.Procedure)
 	}
+	return s.admitBy(ctx, rule, call)
+}
+
+func (s *Server) admitBy(ctx context.Context, rule *Rule, call *Call) (context.Context, error) {
 	if rule.public {
 		return ctx, s.cfg.Authenticator.Anonymous(ctx, call)
 	}
-	ctx, err = s.cfg.Authenticator.Authenticate(ctx, call)
+	ctx, err := s.cfg.Authenticator.Authenticate(ctx, call)
 	if err != nil {
 		return nil, err
 	}

@@ -41,6 +41,7 @@ type Users struct{ cfg UsersConfig }
 // NewUsers is authn.UserMiddleware for RPCs, with one difference: a call
 // that a cookie authenticates needs the app's origin and the session's CSRF
 // token whatever its method, reads by GET included (README.md, "Browsers").
+// Only a Linked route doesn't.
 func NewUsers(cfg *UsersConfig) (*Users, error) {
 	if cfg.Verify == nil || cfg.Guard == nil || cfg.SessionCookie == "" {
 		return nil, errors.New("rpc: users need a verifier, a browser guard and a session cookie name")
@@ -69,8 +70,14 @@ func (u *Users) Authenticate(ctx context.Context, call *Call) (context.Context, 
 		return nil, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
 	}
 	if fromCookie {
-		if p := u.cfg.Guard.CheckSession(ctx, guarded(call), who); p != nil {
-			return nil, forged(p)
+		var refused *authn.Problem
+		if call.linked {
+			refused = u.cfg.Guard.CheckLinked(ctx, guarded(call))
+		} else {
+			refused = u.cfg.Guard.CheckSession(ctx, guarded(call), who)
+		}
+		if refused != nil {
+			return nil, forged(refused)
 		}
 	}
 	return u.cfg.Scope(authn.NewUserContext(ctx, who), who), nil
@@ -78,9 +85,14 @@ func (u *Users) Authenticate(ctx context.Context, call *Call) (context.Context, 
 
 // Anonymous implements Authenticator: a call to a Public method, signing in
 // say, has no session to check, yet another site could make a browser send
-// it. It must come from the app's origin.
+// it. It must come from the app's origin, or for a Linked route not from
+// another site.
 func (u *Users) Anonymous(ctx context.Context, call *Call) error {
-	if p := u.cfg.Guard.CheckOrigin(ctx, guarded(call)); p != nil {
+	check := u.cfg.Guard.CheckOrigin
+	if call.linked {
+		check = u.cfg.Guard.CheckLinked
+	}
+	if p := check(ctx, guarded(call)); p != nil {
 		return forged(p)
 	}
 	return nil
