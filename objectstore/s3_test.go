@@ -1,34 +1,98 @@
 package objectstore
 
 import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/pem"
 	"errors"
+	"fmt"
+	"hash/crc32"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/credentials/endpointcreds"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-func TestRustFS(t *testing.T) {
+// rustFS starts a disposable S3-compatible service with fresh credentials,
+// over HTTPS with a client that trusts it when secure is set.
+func rustFS(t *testing.T, secure bool) (S3Config, *http.Client) {
+	t.Helper()
 	const image = "rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c"
 	ctx := t.Context()
 	cfg := S3Config{Bucket: "objects", AccessKey: rand.Text(), SecretKey: rand.Text()}
-	ctr, err := testcontainers.Run(ctx, image,
+	scheme, ready, client := "http", wait.ForHTTP("/health/ready").WithPort("9000/tcp"), (*http.Client)(nil)
+	opts := []testcontainers.ContainerCustomizer{
 		testcontainers.WithEnv(map[string]string{
 			"RUSTFS_ACCESS_KEY": cfg.AccessKey, "RUSTFS_SECRET_KEY": cfg.SecretKey, "RUSTFS_VOLUMES": "/data",
 		}), testcontainers.WithExposedPorts("9000/tcp"),
-		testcontainers.WithWaitStrategy(wait.ForHTTP("/health/ready").WithPort("9000/tcp")))
+	}
+	if secure {
+		certPEM, keyPEM, pool := selfSigned(t)
+		scheme, client = "https", &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "localhost", MinVersion: tls.VersionTLS12}}}
+		ready = ready.WithTLS(true, client.Transport.(*http.Transport).TLSClientConfig)
+		opts = append(opts,
+			testcontainers.WithEnv(map[string]string{"RUSTFS_TLS_PATH": "/tls"}),
+			testcontainers.WithFiles(
+				testcontainers.ContainerFile{Reader: bytes.NewReader(certPEM), ContainerFilePath: "/tls/rustfs_cert.pem", FileMode: 0o644},
+				testcontainers.ContainerFile{Reader: bytes.NewReader(keyPEM), ContainerFilePath: "/tls/rustfs_key.pem", FileMode: 0o644},
+			))
+	}
+	ctr, err := testcontainers.Run(ctx, image, append(opts, testcontainers.WithWaitStrategy(ready))...)
 	testcontainers.CleanupContainer(t, ctr)
 	require.NoError(t, err)
-	cfg.Endpoint, err = ctr.PortEndpoint(ctx, "9000/tcp", "http")
+	cfg.Endpoint, err = ctr.PortEndpoint(ctx, "9000/tcp", scheme)
 	require.NoError(t, err)
+	return cfg, client
+}
+
+// selfSigned makes a certificate for localhost. The client checks that
+// name whichever address Docker publishes the port on.
+func selfSigned(t *testing.T) (certPEM, keyPEM []byte, pool *x509.CertPool) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "localhost"},
+		DNSNames:  []string{"localhost"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	cert, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	pool = x509.NewCertPool()
+	pool.AddCert(cert)
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), pool
+}
+
+func TestRustFS(t *testing.T) {
+	ctx := t.Context()
+	cfg, _ := rustFS(t, false)
 	b, err := NewS3(&cfg)
 	require.NoError(t, err)
 	require.ErrorIs(t, b.Check(ctx), ErrBucketNotFound)
@@ -55,9 +119,122 @@ func TestRustFS(t *testing.T) {
 	t.Run("Conformance", func(t *testing.T) { conformance(t, &b.Store) })
 }
 
+func TestRustFSUploadChecksum(t *testing.T) {
+	cfg, client := rustFS(t, true)
+	cfg.UploadChecksum = true
+	b, err := newS3(&cfg, client)
+	require.NoError(t, err)
+	ctx := t.Context()
+	require.NoError(t, b.EnsureBucket(ctx))
+	require.NoError(t, b.PutIfAbsent(ctx, "summed", strings.NewReader("abc"), 3))
+	// The service keeps the checksum only if it read the trailer.
+	head, err := b.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &b.bucket, Key: aws.String("summed"), ChecksumMode: types.ChecksumModeEnabled})
+	require.NoError(t, err)
+	require.Equal(t, crc32Base64("abc"), aws.ToString(head.ChecksumCRC32))
+	require.NoError(t, b.Delete(ctx, "summed"))
+	t.Run("Conformance", func(t *testing.T) { conformance(t, &b.Store) })
+}
+
+func crc32Base64(s string) string {
+	return base64.StdEncoding.EncodeToString(binary.BigEndian.AppendUint32(nil, crc32.ChecksumIEEE([]byte(s))))
+}
+
 func TestS3Config(t *testing.T) {
-	_, err := NewS3(&S3Config{})
-	require.Error(t, err)
+	valid := func() *S3Config {
+		return &S3Config{Endpoint: "https://s3.example.test", Bucket: "objects", AccessKey: "a", SecretKey: "s"}
+	}
+	provider := credentials.NewStaticCredentialsProvider("a", "s", "")
+	for name, edit := range map[string]func(*S3Config){
+		"Empty":                func(c *S3Config) { *c = S3Config{} },
+		"NoSecret":             func(c *S3Config) { c.SecretKey = "" },
+		"KeyAndProvider":       func(c *S3Config) { c.Credentials = provider },
+		"AccessKeyAndProvider": func(c *S3Config) { c.SecretKey, c.Credentials = "", provider },
+		"TokenAndProvider":     func(c *S3Config) { c.AccessKey, c.SecretKey, c.SessionToken, c.Credentials = "", "", "t", provider },
+		"ChecksumWithoutTLS":   func(c *S3Config) { c.Endpoint, c.UploadChecksum = "http://s3.example.test", true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := valid()
+			edit(cfg)
+			_, err := NewS3(cfg)
+			require.Error(t, err)
+		})
+	}
+	for name, edit := range map[string]func(*S3Config){
+		"KeyPair":       func(*S3Config) {},
+		"Provider":      func(c *S3Config) { c.AccessKey, c.SecretKey, c.Credentials = "", "", provider },
+		"Cache":         func(c *S3Config) { c.AccessKey, c.SecretKey, c.Credentials = "", "", aws.NewCredentialsCache(provider) },
+		"ChecksumOnTLS": func(c *S3Config) { c.UploadChecksum = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := valid()
+			edit(cfg)
+			_, err := NewS3(cfg)
+			require.NoError(t, err)
+		})
+	}
+}
+
+// containerCredentials serves credentials the way a container role's
+// endpoint does, handing out the next set on each request and refusing
+// once they run out.
+func containerCredentials(t *testing.T, sets ...string) (aws.CredentialsProvider, *atomic.Int32) {
+	t.Helper()
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := int(calls.Add(1)) - 1
+		w.Header().Set("Content-Type", "application/json")
+		if n >= len(sets) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"code":"AccessDenied","message":"role removed"}`)
+			return
+		}
+		_, _ = io.WriteString(w, sets[n])
+	}))
+	t.Cleanup(server.Close)
+	return endpointcreds.New(server.URL), &calls
+}
+
+func credentialSet(key string, expires time.Time) string {
+	return fmt.Sprintf(`{"AccessKeyId":%q,"SecretAccessKey":"secret","Token":"token-%s","Expiration":%q}`,
+		key, key, expires.UTC().Format(time.RFC3339))
+}
+
+// signingS3 records which credentials signed each request it receives.
+func signingS3(t *testing.T, provider aws.CredentialsProvider) (*S3, *[]string) {
+	t.Helper()
+	var signed []string
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, scope, _ := strings.Cut(r.Header.Get("Authorization"), "Credential=")
+		key, _, _ := strings.Cut(scope, "/")
+		signed = append(signed, key+" "+r.Header.Get("X-Amz-Security-Token"))
+	}))
+	t.Cleanup(server.Close)
+	b, err := NewS3(&S3Config{Endpoint: server.URL, Bucket: "objects", Credentials: provider})
+	require.NoError(t, err)
+	return b, &signed
+}
+
+func TestRenewingCredentials(t *testing.T) {
+	now := time.Now()
+	// The first set expires within five minutes, so it is used once and
+	// replaced; the second lasts, so it is reused without asking again.
+	provider, calls := containerCredentials(t,
+		credentialSet("FIRST", now.Add(4*time.Minute)), credentialSet("SECOND", now.Add(time.Hour)))
+	b, signed := signingS3(t, provider)
+	for range 3 {
+		require.NoError(t, b.Check(t.Context()))
+	}
+	require.Equal(t, []string{"FIRST token-FIRST", "SECOND token-SECOND", "SECOND token-SECOND"}, *signed)
+	require.EqualValues(t, 2, calls.Load())
+}
+
+func TestFailedRenewal(t *testing.T) {
+	provider, _ := containerCredentials(t, credentialSet("FIRST", time.Now().Add(4*time.Minute)))
+	b, signed := signingS3(t, provider)
+	require.NoError(t, b.Check(t.Context()))
+	// Neither stale credentials nor an unsigned request go out.
+	require.ErrorContains(t, b.Check(t.Context()), "role removed")
+	require.Equal(t, []string{"FIRST token-FIRST"}, *signed)
 }
 
 func testS3(t *testing.T, handler http.HandlerFunc) *S3 {
@@ -216,4 +393,65 @@ func TestOpenUnknownSize(t *testing.T) {
 	})
 	_, err := b.Open(t.Context(), "key")
 	require.Error(t, err)
+}
+
+type upload struct {
+	header http.Header
+	body   string
+}
+
+// recordUploads returns a store on a TLS endpoint that keeps each PUT as
+// it arrived on the wire.
+func recordUploads(t *testing.T, checksum bool) (*S3, *[]upload) {
+	t.Helper()
+	var uploads []upload
+	server := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		uploads = append(uploads, upload{r.Header.Clone(), string(body)})
+	}))
+	t.Cleanup(server.Close)
+	b, err := newS3(&S3Config{
+		Endpoint: server.URL, Bucket: "objects", AccessKey: "a", SecretKey: "s", UploadChecksum: checksum,
+	}, server.Client())
+	require.NoError(t, err)
+	return b, &uploads
+}
+
+func TestUploadChecksumTrailer(t *testing.T) {
+	b, uploads := recordUploads(t, true)
+	ctx := t.Context()
+	require.NoError(t, b.PutIfAbsent(ctx, "a", strings.NewReader("abc"), 3))
+	require.NoError(t, b.Put(ctx, "b", strings.NewReader(""), 0, "text/plain"))
+	require.Len(t, *uploads, 2)
+
+	streamed := (*uploads)[0]
+	assert.Equal(t, "STREAMING-UNSIGNED-PAYLOAD-TRAILER", streamed.header.Get("X-Amz-Content-Sha256"))
+	assert.Equal(t, "aws-chunked", streamed.header.Get("Content-Encoding"))
+	assert.Equal(t, "x-amz-checksum-crc32", streamed.header.Get("X-Amz-Trailer"))
+	assert.Equal(t, "3", streamed.header.Get("X-Amz-Decoded-Content-Length"))
+	assert.Equal(t, "*", streamed.header.Get("If-None-Match"))
+	assert.Empty(t, streamed.header.Get("X-Amz-Checksum-Crc32"))
+	assert.Equal(t, "3\r\nabc\r\n0\r\nx-amz-checksum-crc32:"+crc32Base64("abc")+"\r\n\r\n", streamed.body)
+
+	// An empty body has nothing to stream, so its checksum is a header.
+	empty := (*uploads)[1]
+	assert.Equal(t, "AAAAAA==", empty.header.Get("X-Amz-Checksum-Crc32"))
+	assert.Empty(t, empty.header.Get("Content-Encoding"))
+	assert.Empty(t, empty.body)
+}
+
+func TestUploadWithoutChecksum(t *testing.T) {
+	b, uploads := recordUploads(t, false)
+	require.NoError(t, b.PutIfAbsent(t.Context(), "a", strings.NewReader("abc"), 3))
+	require.Len(t, *uploads, 1)
+	got := (*uploads)[0]
+	assert.Equal(t, "UNSIGNED-PAYLOAD", got.header.Get("X-Amz-Content-Sha256"))
+	assert.Empty(t, got.header.Get("Content-Encoding"))
+	assert.Empty(t, got.header.Get("X-Amz-Trailer"))
+	for name := range got.header {
+		assert.NotContains(t, strings.ToLower(name), "checksum")
+	}
+	assert.Empty(t, got.header.Get("Content-Md5"))
+	assert.Equal(t, "abc", got.body)
 }

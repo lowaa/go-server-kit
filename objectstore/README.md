@@ -74,10 +74,52 @@ return save(ctx, remote, data, size)
 ```
 
 The endpoint includes the scheme and optional port. The signing region
-defaults to `us-east-1`. Set `SessionToken` for temporary credentials.
-Construction makes no network requests. `Check` checks bucket access.
-Provision production buckets separately. In development and tests,
-`EnsureBucket(ctx)` can create a missing bucket explicitly.
+defaults to `us-east-1`. Construction makes no network requests. `Check`
+checks bucket access. Provision production buckets separately. In
+development and tests, `EnsureBucket(ctx)` can create a missing bucket
+explicitly.
+
+### Credentials
+
+A fixed key pair suits a service that issues long-lived keys. Temporary
+credentials in `SessionToken` stop working when they expire. Where the
+platform hands out credentials that renew, such as an AWS instance
+profile or container role, set `Credentials` to an
+`aws.CredentialsProvider` instead of the key pair. Setting both is an
+error. The SDK's default chain finds the role:
+
+```go
+awsConfig, err := config.LoadDefaultConfig(ctx) // github.com/aws/aws-sdk-go-v2/config
+if err != nil {
+    return err
+}
+remote, err := objectstore.NewS3(&objectstore.S3Config{
+    Endpoint: "https://s3." + region + ".amazonaws.com", Bucket: bucketName,
+    Region: region, Credentials: awsConfig.Credentials,
+})
+```
+
+The store caches a provider's credentials and renews them five minutes
+before they expire, so a request is never signed with credentials about
+to lapse. A provider that is already an `aws.CredentialsCache`, as
+`LoadDefaultConfig` returns, keeps that cache's own settings
+(`config.WithCredentialsCacheOptions` sets its `ExpiryWindow`). What
+happens when renewal fails is the provider's policy: most fail the
+request with the provider's error, but the instance-profile provider
+keeps using the old credentials for a while.
+
+### Upload checksums
+
+Set `UploadChecksum` to send a CRC32 of each upload, which the service
+checks before storing the object. AWS S3 refuses uploads without a
+checksum to a bucket with an Object Lock default retention. The body is
+streamed, so the checksum goes in an `aws-chunked` trailer
+(`STREAMING-UNSIGNED-PAYLOAD-TRAILER`), which needs an HTTPS endpoint;
+`NewS3` refuses the option with `http://`. An empty object carries it
+as a header instead. AWS S3 and RustFS accept trailers. Some other
+S3-compatible services, including older Ceph RGW releases, refuse them,
+so the option is off by default: check your service before turning it
+on.
 
 ## Keys and access
 
@@ -152,8 +194,9 @@ last chunk. Access it through the store.
 
 ```sh
 go test -count=1 -run '^TestLocal' ./objectstore
-go test -count=1 -run '^TestRustFS$' ./objectstore  # requires Docker
+go test -count=1 -run '^TestRustFS' ./objectstore  # requires Docker
 ```
 
-Both run the same conformance suite. The RustFS test starts and removes
-a disposable container with fresh credentials.
+Both run the same conformance suite. The RustFS tests start and remove
+disposable containers with fresh credentials, one over HTTPS with upload
+checksums on.
