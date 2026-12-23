@@ -91,7 +91,8 @@ func (o *Outbox) run() {
 	for m := range o.queue {
 		ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
 		if err := o.sender.Send(ctx, m.to, m.subject, m.body); err != nil {
-			o.logger.LogAttrs(ctx, slog.LevelError, "send email", failure(err)...)
+			// Not the send's context: its time may be what ran out.
+			o.logger.LogAttrs(context.Background(), slog.LevelError, "send email", failure(err)...)
 		}
 		cancel()
 	}

@@ -187,6 +187,27 @@ func TestOutbox_AHungSendIsAbandonedAtTheTimeoutAndTheOutboxCarriesOn(t *testing
 	assert.NotContains(t, logs.String(), "stuck-secret", "not the body")
 }
 
+// liveHandler drops a record whose context has ended, as an exporting
+// handler may.
+type liveHandler struct{ slog.Handler }
+
+func (h *liveHandler) Handle(ctx context.Context, r slog.Record) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+// A send that ran out of time is logged on a context that hasn't.
+func TestOutbox_ATimeoutIsLoggedOnALiveContext(t *testing.T) {
+	s := &hangingSender{hung: make(chan struct{})}
+	var logs bytes.Buffer
+	o := NewOutbox(s, &OutboxConfig{QueueSize: 1, SendTimeout: time.Millisecond}, &liveHandler{slog.NewTextHandler(&logs, nil)})
+	o.Enqueue("stuck@example.test", "Stuck", "body")
+	o.Close()
+	assert.Contains(t, logs.String(), context.DeadlineExceeded.Error())
+}
+
 // syncBuffer is a log sink safe to read after the outbox's worker wrote to
 // it from another goroutine.
 type syncBuffer struct {
