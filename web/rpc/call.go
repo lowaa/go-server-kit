@@ -66,6 +66,11 @@ func CallFrom(ctx context.Context) *Call {
 // the request's.
 func (c *Call) HTTPMethod() string { return c.http }
 
+// Linked reports whether it is a read of a Linked route, which an
+// Authenticator that takes cookies must not ask for an origin or a CSRF
+// token, but holds to authn.BrowserGuard's CheckLinked.
+func (c *Call) Linked() bool { return c.linked }
+
 // Header is a request header's value, empty when there is none.
 func (c *Call) Header(name string) string { return c.info.RequestHeader().Get(name) }
 

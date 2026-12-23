@@ -71,7 +71,7 @@ func (u *Users) Authenticate(ctx context.Context, call *Call) (context.Context, 
 	}
 	if fromCookie {
 		var refused *authn.Problem
-		if call.linked {
+		if call.Linked() {
 			refused = u.cfg.Guard.CheckLinked(ctx, guarded(call))
 		} else {
 			refused = u.cfg.Guard.CheckSession(ctx, guarded(call), who)
@@ -89,7 +89,7 @@ func (u *Users) Authenticate(ctx context.Context, call *Call) (context.Context, 
 // another site.
 func (u *Users) Anonymous(ctx context.Context, call *Call) error {
 	check := u.cfg.Guard.CheckOrigin
-	if call.linked {
+	if call.Linked() {
 		check = u.cfg.Guard.CheckLinked
 	}
 	if p := check(ctx, guarded(call)); p != nil {

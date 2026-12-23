@@ -87,8 +87,7 @@ func TestRoute_ServesWhoItsRuleAdmits(t *testing.T) {
 		_, err = fmt.Fprintf(w, "%s is %s", r.PathValue("id"), body)
 		return err
 	}
-	var app *notesapp.App
-	app = notesapp.New(t, &notesapp.Service{}, logTo(log),
+	app := notesapp.New(t, &notesapp.Service{}, logTo(log),
 		&rpc.Route{Pattern: "POST /files/{id}", Rule: rpc.Authenticated(), Serve: serve},
 		&rpc.Route{Pattern: "POST /admin", Rule: rpc.Allow(func(context.Context) error { return rpc.ErrForbidden }), Serve: serve},
 		&rpc.Route{Pattern: "POST /public", Rule: rpc.Public(), Serve: serve})
@@ -127,7 +126,10 @@ func TestRoute_ServesWhoItsRuleAdmits(t *testing.T) {
 
 // linkedApp has the same download twice, once Linked, and one open to anyone.
 func linkedApp(t *testing.T) *notesapp.App {
-	serve := func(w http.ResponseWriter, _ *http.Request) error {
+	serve := func(w http.ResponseWriter, r *http.Request) error {
+		if call := rpc.CallFrom(r.Context()); call.Linked() != (r.URL.Path != "/strict") {
+			return errors.New("the call doesn't say whether it is linked")
+		}
 		_, err := io.WriteString(w, "the file")
 		return err
 	}
