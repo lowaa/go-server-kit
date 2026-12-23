@@ -334,11 +334,13 @@ func (s *Server) answer(ctx context.Context, call *Call, start time.Time, err er
 	case connect.CodeInternal, connect.CodeUnknown, connect.CodeDataLoss:
 		level, msg = slog.LevelError, "call failed"
 	}
-	text := err.Error()
+	// The error itself, not its text, so that the app's handler can tell what
+	// it is and leave out what it quotes.
+	logged := slog.Any("err", err)
 	if invalid := (*InvalidError)(nil); errors.As(err, &invalid) {
-		text = invalid.rules()
+		logged = slog.String("err", invalid.rules())
 	}
-	s.log.LogAttrs(ctx, level, msg, append(attrs, slog.String("code", code), slog.String("err", text))...)
+	s.log.LogAttrs(ctx, level, msg, append(attrs, slog.String("code", code), logged)...)
 	return told
 }
 

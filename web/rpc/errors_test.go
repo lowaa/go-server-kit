@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -87,6 +89,29 @@ func TestErrors_KeepTheirIdentityAcrossTheWire(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A library's error can quote a value, as Postgres does. The app's handler
+// gets the error itself, so it can find that error and leave the value out.
+func TestErrors_TheAppsHandlerCanLeaveOutWhatAnErrorQuotes(t *testing.T) {
+	log := &logs{}
+	safely := slog.NewTextHandler(log, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		if err, ok := a.Value.Any().(error); ok {
+			if quoting := (*pgconn.PgError)(nil); errors.As(err, &quoting) {
+				return slog.String(a.Key, "SQLSTATE "+quoting.Code)
+			}
+		}
+		return a
+	}})
+	app := notesapp.New(t, &notesapp.Service{Get: func(context.Context, *notesv1.GetNoteRequest) (*notesv1.GetNoteResponse, error) {
+		return nil, fmt.Errorf("find note: %w", &pgconn.PgError{Code: "22P02", Message: `invalid input syntax for type uuid: "a-secret"`})
+	}}, func(cfg *rpc.Config) { cfg.Logger = safely })
+
+	_, err := app.Client(t, app.Listen(t, false)).GetNote(t.Context(), &notesv1.GetNoteRequest{})
+
+	require.ErrorIs(t, err, rpc.ErrInternal)
+	assert.Contains(t, log.String(), `err="SQLSTATE 22P02"`)
+	assert.NotContains(t, log.String(), "a-secret")
 }
 
 func TestErrors_APanicIsInternalAndItsValueStaysOutOfTheLog(t *testing.T) {

@@ -58,7 +58,7 @@ func TestOutbox_FullQueueDropsWithoutBlocking(t *testing.T) {
 	go func() {
 		defer close(done)
 		for i := 0; i < 5; i++ {
-			o.Enqueue("a@example.test", "s", "secret-link")
+			o.Enqueue("a@example.test", "Ada invited you", "secret-link")
 		}
 	}()
 	select {
@@ -70,7 +70,9 @@ func TestOutbox_FullQueueDropsWithoutBlocking(t *testing.T) {
 	o.Close()
 	assert.Less(t, len(s.messages()), 5)
 	assert.Contains(t, logs.String(), "outbox full")
-	assert.NotContains(t, logs.String(), "secret-link", "a dropped message's body is never logged")
+	for _, private := range []string{"a@example.test", "Ada", "secret-link"} {
+		assert.NotContains(t, logs.String(), private, "nothing of a dropped message is logged")
+	}
 }
 
 func TestOutbox_SendFailureIsLoggedWithoutTheBody(t *testing.T) {
@@ -84,13 +86,57 @@ func TestOutbox_SendFailureIsLoggedWithoutTheBody(t *testing.T) {
 	assert.NotContains(t, logs.String(), "token=secret")
 }
 
+// A mail server's reply often quotes the recipient: the log has where the
+// send failed and the reply's code, and none of the reply's words.
+func TestOutbox_ARefusalIsLoggedByStageAndCodeAlone(t *testing.T) {
+	for name, tc := range map[string]struct {
+		verb, reply string
+		want        []string
+	}{
+		"recipient": {"RCPT", "550 <someone@example.test>: unknown user", []string{`stage="rcpt to"`, "reply_code=550"}},
+		"data":      {"DATA", "554 no mail for someone@example.test", []string{"stage=data", "reply_code=554"}},
+		"quit":      {"QUIT", "421 goodbye someone@example.test", []string{"stage=quit", "reply_code=421"}},
+		"malformed": {"RCPT", "what someone@example.test?", []string{`stage="rcpt to"`, "malformed reply"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeSMTP(t, tc.verb, tc.reply)
+			var logs bytes.Buffer
+			o := NewOutbox(f.sender(t, false), &OutboxConfig{QueueSize: 1, SendTimeout: 5 * time.Second}, slog.NewTextHandler(&logs, nil))
+			o.Enqueue("someone@example.test", "Ada invited you", "secret-link")
+			o.Close()
+
+			for _, want := range tc.want {
+				assert.Contains(t, logs.String(), want)
+			}
+			for _, private := range []string{"someone", "Ada", "secret-link"} {
+				assert.NotContains(t, logs.String(), private)
+			}
+		})
+	}
+}
+
+// An app's handler can only make an error safe if it is given the error.
+func TestOutbox_AnyOtherFailureIsLoggedAsTheErrorItself(t *testing.T) {
+	down := errors.New("down")
+	attrs := failure(&stageError{stage: "dial", err: down})
+	require.Len(t, attrs, 2)
+	assert.Equal(t, "dial", attrs[0].Value.String())
+	logged, ok := attrs[1].Value.Any().(error)
+	require.True(t, ok)
+	assert.ErrorIs(t, logged, down)
+}
+
 func TestOutbox_EnqueueAfterCloseDrops(t *testing.T) {
 	s := &recordingSender{}
-	o := NewOutbox(s, &OutboxConfig{QueueSize: 1, SendTimeout: time.Second}, slog.NewTextHandler(&bytes.Buffer{}, nil))
+	var logs bytes.Buffer
+	o := NewOutbox(s, &OutboxConfig{QueueSize: 1, SendTimeout: time.Second}, slog.NewTextHandler(&logs, nil))
 	o.Close()
-	o.Enqueue("a@example.test", "late", "body")
+	o.Enqueue("a@example.test", "Ada invited you", "body")
 	o.Close()
 	assert.Empty(t, s.messages())
+	assert.Contains(t, logs.String(), "outbox closed")
+	assert.NotContains(t, logs.String(), "a@example.test")
+	assert.NotContains(t, logs.String(), "Ada")
 }
 
 // hangingSender stands in for a mail server that accepts the connection and
@@ -136,9 +182,30 @@ func TestOutbox_AHungSendIsAbandonedAtTheTimeoutAndTheOutboxCarriesOn(t *testing
 	assert.GreaterOrEqual(t, elapsed, timeout)
 	assert.Less(t, elapsed, 10*time.Second, "abandoned at the timeout, not waited out")
 	assert.Contains(t, logs.String(), "send email")
-	assert.Contains(t, logs.String(), "subject=Stuck")
+	assert.NotContains(t, logs.String(), "Stuck", "not the subject")
 	assert.Contains(t, logs.String(), context.DeadlineExceeded.Error())
 	assert.NotContains(t, logs.String(), "stuck-secret", "not the body")
+}
+
+// liveHandler drops a record whose context has ended, as an exporting
+// handler may.
+type liveHandler struct{ slog.Handler }
+
+func (h *liveHandler) Handle(ctx context.Context, r slog.Record) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+// A send that ran out of time is logged on a context that hasn't.
+func TestOutbox_ATimeoutIsLoggedOnALiveContext(t *testing.T) {
+	s := &hangingSender{hung: make(chan struct{})}
+	var logs bytes.Buffer
+	o := NewOutbox(s, &OutboxConfig{QueueSize: 1, SendTimeout: time.Millisecond}, &liveHandler{slog.NewTextHandler(&logs, nil)})
+	o.Enqueue("stuck@example.test", "Stuck", "body")
+	o.Close()
+	assert.Contains(t, logs.String(), context.DeadlineExceeded.Error())
 }
 
 // syncBuffer is a log sink safe to read after the outbox's worker wrote to
