@@ -228,6 +228,8 @@ buf breaking --against '.git#branch=origin/main,subdir=<dir>'   # nothing breaks
 | `connectrpc.com/otelconnect` | Apache-2.0 | before 1.0, so no type of it is in this package's API. It brings Connect v1 along, unused |
 | `buf.build/go/protovalidate` | Apache-2.0 | stable. Used directly: `connectrpc.com/validate` is a few lines over it, and marked unstable |
 
+Linking this package, even for a client alone, adds about 1 ms to a program's start and 10 MB to its size, most of it protovalidate and what it brings.
+
 ## Tests
 
 `go test ./web/rpc/...` from the repo root; no Docker. The tests serve the schema in `internal/testproto`. `./generate.sh` lints the schema and regenerates its Go. [`CONTRIBUTING.md`](../../CONTRIBUTING.md) has the rest.
