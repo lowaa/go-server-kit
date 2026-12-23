@@ -66,6 +66,7 @@ type options struct {
 	logHandler    slog.Handler
 	dataPolicy    *DataPolicy
 	maxImageBytes int
+	noThinking    bool
 }
 
 // Option configures a Completer's constructor.
@@ -97,6 +98,15 @@ func WithMaxImageBytes(n int) Option {
 			o.maxImageBytes = n
 		}
 	}
+}
+
+// WithoutThinking has Ollama's model answer without thinking first: every
+// request says "think": false. Some models that can think do so at length
+// unless told not to. Unless given, the field is not sent and the server
+// decides. Only the Ollama completer sends it; the OpenRouter completer
+// ignores it.
+func WithoutThinking() Option {
+	return func(o *options) { o.noThinking = true }
 }
 
 func applyOptions(opts []Option) *options {

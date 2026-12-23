@@ -112,6 +112,20 @@ func TestOllamaWire_Requests(t *testing.T) {
 		assert.Equal(t, wantRichChatBody, req.body)
 	})
 
+	// The other bodies here are compared whole, so they show the field is
+	// left out without the option.
+	t.Run("WithoutThinking adds think false to a completion and a chat", func(t *testing.T) {
+		c, got := wireServer(t, http.StatusOK, `{"response":"{}","done":true,"message":{"role":"assistant","content":"ok"}}`, WithoutThinking())
+		_, err := c.Complete(context.Background(), testRequest())
+		require.NoError(t, err)
+		_, err = c.Chat(context.Background(), richChatRequest())
+		require.NoError(t, err)
+
+		require.Len(t, *got, 2)
+		assert.Equal(t, strings.TrimSuffix(wantGenerateBody, "}")+`,"think":false}`, (*got)[0].body)
+		assert.Equal(t, strings.TrimSuffix(wantRichChatBody, "}")+`,"think":false}`, (*got)[1].body)
+	})
+
 	t.Run("two calls in one message are numbered in order", func(t *testing.T) {
 		c, got := wireServer(t, http.StatusOK, `{"done":true,"message":{"role":"assistant","content":"ok"}}`)
 		req := chatRequest()

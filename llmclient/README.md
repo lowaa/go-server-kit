@@ -31,6 +31,7 @@ than a change to every caller.
 | `WithLogHandler(h)` | Where a provider's error responses go, body and all (capped at 4 KiB), at warn level; discarded unless given |
 | `WithDataPolicy(p)`, `DataPolicy`, `StrictDataPolicy(providers...)` | Which of OpenRouter's providers every request may reach: zero data retention, no data collection, an allow-list (see below). The Ollama completer refuses it |
 | `WithMaxImageBytes(n)`, `DefaultMaxImageBytes` | The largest image a request may carry, in bytes before encoding; 10 MiB unless given |
+| `WithoutThinking()` | Tells Ollama's model not to think before it answers (see Ollama below). The OpenRouter completer ignores it |
 | `ErrNoProviderForDataPolicy`, `DataPolicyError` | OpenRouter finding no provider that serves the model under the policy |
 
 ```go
@@ -186,6 +187,16 @@ It is for a self-hosted server, at the host it is given. Requests are
 never signed: `OLLAMA_AUTH` and `~/.ollama/id_ed25519` are not read, and
 `https://ollama.com` is not supported as a direct host. Point the client at
 a local Ollama, which reaches ollama.com's cloud models itself.
+
+Some models that can think (Qwen3.5, for one) do so by default, for
+minutes even on a small question. `WithoutThinking()` sends `"think":
+false` with every `Complete` and `Chat`; without it the field is not sent,
+and the server decides.
+
+```go
+completer, err := llmclient.NewOllamaCompleter("http://localhost:11434", "qwen3.5:4b",
+	llmclient.WithoutThinking())
+```
 
 ## Data policy
 
