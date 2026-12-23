@@ -16,7 +16,6 @@ import (
 	"hash/crc32"
 	"io"
 	"math/big"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -50,7 +49,7 @@ func rustFS(t *testing.T, secure bool) (S3Config, *http.Client) {
 	}
 	if secure {
 		certPEM, keyPEM, pool := selfSigned(t)
-		scheme, client = "https", &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
+		scheme, client = "https", &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "localhost", MinVersion: tls.VersionTLS12}}}
 		ready = ready.WithTLS(true, client.Transport.(*http.Transport).TLSClientConfig)
 		opts = append(opts,
 			testcontainers.WithEnv(map[string]string{"RUSTFS_TLS_PATH": "/tls"}),
@@ -67,14 +66,15 @@ func rustFS(t *testing.T, secure bool) (S3Config, *http.Client) {
 	return cfg, client
 }
 
-// selfSigned makes a certificate for the addresses Docker publishes on.
+// selfSigned makes a certificate for localhost. The client checks that
+// name whichever address Docker publishes the port on.
 func selfSigned(t *testing.T) (certPEM, keyPEM []byte, pool *x509.CertPool) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "localhost"},
-		DNSNames: []string{"localhost"}, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
+		DNSNames:  []string{"localhost"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}

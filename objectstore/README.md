@@ -103,8 +103,10 @@ The store caches a provider's credentials and renews them five minutes
 before they expire, so a request is never signed with credentials about
 to lapse. A provider that is already an `aws.CredentialsCache`, as
 `LoadDefaultConfig` returns, keeps that cache's own settings
-(`config.WithCredentialsCacheOptions` sets its `ExpiryWindow`). If
-renewal fails, requests fail with the provider's error.
+(`config.WithCredentialsCacheOptions` sets its `ExpiryWindow`). What
+happens when renewal fails is the provider's policy: most fail the
+request with the provider's error, but the instance-profile provider
+keeps using the old credentials for a while.
 
 ### Upload checksums
 
