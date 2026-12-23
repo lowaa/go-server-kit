@@ -115,6 +115,7 @@ type Server struct {
 	stopping   context.Context
 	stop       context.CancelFunc
 	noDeadline sync.Once
+	routes     []*Route
 }
 
 // NewServer is a server with no methods yet.
@@ -174,9 +175,13 @@ func (s *Server) Connect() *connect.Server { return s.connect }
 // with web/server's OnShutdown.
 func (s *Server) EndStreams() { s.stop() }
 
-// Mount serves the registered methods on mux. It is an error, and nothing is
-// mounted, when a method has no rule, is a bidirectional stream, or has
-// validation rules that don't compile.
+// Errors are the errors callers are told apart: Config's, or the kit's alone.
+func (s *Server) Errors() *Errors { return s.cfg.Errors }
+
+// Mount serves the registered methods and the plain routes on mux. It is an
+// error, and nothing is mounted, when a method has no rule, is a
+// bidirectional stream, or has validation rules that don't compile, or when
+// a route is incomplete.
 func (s *Server) Mount(mux connecthttp.ServeMux) error {
 	if err := s.check(); err != nil {
 		return err
@@ -187,6 +192,9 @@ func (s *Server) Mount(mux connecthttp.ServeMux) error {
 		connecthttp.WithConditionalOptions(func(spec connect.Spec) []connecthttp.Option {
 			return []connecthttp.Option{connecthttp.WithReadMaxBytes(s.limitsOf(spec).MaxMessage)}
 		}))
+	for _, route := range s.routes {
+		mux.Handle(route.Pattern, &routeHandler{s: s, route: route})
+	}
 	return nil
 }
 
@@ -212,6 +220,9 @@ func (s *Server) check() error {
 		if err := s.limitsOf(spec).check(); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", md.FullName(), err))
 		}
+	}
+	for _, route := range s.routes {
+		errs = append(errs, route.check())
 	}
 	return errors.Join(append(errs, s.compile(inputs))...)
 }

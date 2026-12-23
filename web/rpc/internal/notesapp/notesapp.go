@@ -145,8 +145,8 @@ func (a *App) Access() rpc.Access {
 	})
 }
 
-// New serves svc, with change made to the app's config first.
-func New(t testing.TB, svc *Service, change func(cfg *rpc.Config)) *App {
+// New serves svc and routes, with change made to the app's config first.
+func New(t testing.TB, svc *Service, change func(cfg *rpc.Config), routes ...*rpc.Route) *App {
 	t.Helper()
 	a := &App{signedIn: true}
 	var err error
@@ -167,6 +167,7 @@ func New(t testing.TB, svc *Service, change func(cfg *rpc.Config)) *App {
 	require.NoError(t, err)
 	t.Cleanup(a.Server.EndStreams)
 	notesv1connect.RegisterNoteServiceHandler(a.Server.Connect(), svc)
+	a.Server.Route(routes...)
 	mux := http.NewServeMux()
 	require.NoError(t, a.Server.Mount(mux))
 	a.Handler = mux

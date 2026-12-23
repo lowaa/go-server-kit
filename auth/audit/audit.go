@@ -22,7 +22,7 @@ type Action string
 
 // The actions auth records itself. Both are warnings: see Config.
 const (
-	// CrossOriginRefused and CSRFRefused are browser writes refused by
+	// CrossOriginRefused and CSRFRefused are browser requests refused by
 	// authn.BrowserGuard.
 	CrossOriginRefused Action = "cross_origin_refused"
 	CSRFRefused        Action = "csrf_refused"

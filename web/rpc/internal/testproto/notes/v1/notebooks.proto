@@ -1,0 +1,42 @@
+syntax = "proto3";
+
+package notes.v1;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "github.com/lowaa/go-server-kit/web/rpc/internal/gen/notes/v1;notesv1";
+
+// Shared notebooks: which one a call is about is a header, and what it does
+// there is its method's option.
+
+enum Action {
+  ACTION_UNSPECIFIED = 0;
+  ACTION_READ = 1;
+  ACTION_WRITE = 2;
+}
+
+extend google.protobuf.MethodOptions {
+  Action action = 50002;
+}
+
+service NotebookService {
+  rpc GetPage(GetPageRequest) returns (GetPageResponse) {
+    option (action) = ACTION_READ;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc WritePage(WritePageRequest) returns (WritePageResponse) {
+    option (action) = ACTION_WRITE;
+  }
+}
+
+message GetPageRequest {}
+
+message GetPageResponse {
+  string text = 1;
+}
+
+message WritePageRequest {
+  string text = 1;
+}
+
+message WritePageResponse {}

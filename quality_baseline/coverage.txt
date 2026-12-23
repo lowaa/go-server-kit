@@ -53,8 +53,8 @@
 ./throttle 91.6
 ./web/httpx 100.0
 ./web/middleware 98.3
-./web/rpc 96.6
-./web/rpc/internal/notesapp 97.4
-./web/rpc/rpctest 93.3
+./web/rpc 97.2
+./web/rpc/internal/notesapp 98.1
+./web/rpc/rpctest 93.9
 ./web/server 100.0
-total 92.7
+total 92.8

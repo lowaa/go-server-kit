@@ -153,6 +153,30 @@ func (g *BrowserGuard) CheckOrigin(ctx context.Context, r *GuardedRequest) *Prob
 	return NewProblem(http.StatusForbidden, CodeCrossOrigin, "this request did not come from this site")
 }
 
+// CheckLinked refuses a read that another site's page made the browser ask
+// for; nil accepts it. It is for a read that the app's pages link to or show
+// (<a href>, <img src>), which a browser sends with no Origin and no CSRF
+// token, so CheckSession would refuse it.
+//
+// It goes by Sec-Fetch-Site, which no page's script can change. A sister
+// subdomain ("same-site") is refused too, as it may be another app. "none"
+// is a person's own doing: an address typed, a bookmark, a link in another
+// program. A browser too old to send the header is let through, so such a
+// read must change nothing that anyone would mind another site causing.
+func (g *BrowserGuard) CheckLinked(ctx context.Context, r *GuardedRequest) *Problem {
+	site := r.Header("Sec-Fetch-Site")
+	switch site {
+	case "", "same-origin", "none":
+		return nil
+	case "same-site", "cross-site":
+	default:
+		// Not a browser's word, so not one to repeat.
+		site = "unknown"
+	}
+	g.events.Record(ctx, audit.CrossOriginRefused, "path", r.Operation, "http_method", r.Method, "fetch_site", site)
+	return NewProblem(http.StatusForbidden, CodeCrossOrigin, "this request did not come from this site")
+}
+
 // originOf is raw's origin as a browser serializes it -- lower-case scheme
 // and host, the port only when it is not the scheme's default -- whether raw
 // is an Origin header or a whole URL (a Referer, the public base URL).
