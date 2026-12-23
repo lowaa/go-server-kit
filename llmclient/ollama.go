@@ -28,6 +28,8 @@ type OllamaCompleter struct {
 	model         string
 	logger        *slog.Logger
 	maxImageBytes int
+	// think is every request's think field; nil leaves it out.
+	think *bool
 }
 
 var (
@@ -50,7 +52,12 @@ func NewOllamaCompleter(host, model string, opts ...Option) (*OllamaCompleter, e
 
 func newOllamaCompleter(client ollamaGenerator, model string, opts ...Option) *OllamaCompleter {
 	o := applyOptions(opts)
-	return &OllamaCompleter{client: client, model: model, logger: slog.New(o.logHandler), maxImageBytes: o.maxImageBytes}
+	c := &OllamaCompleter{client: client, model: model, logger: slog.New(o.logHandler), maxImageBytes: o.maxImageBytes}
+	if o.noThinking {
+		think := false
+		c.think = &think
+	}
+	return c
 }
 
 func (c *OllamaCompleter) Info() Info {
@@ -75,6 +82,7 @@ func (c *OllamaCompleter) Complete(ctx context.Context, in *Request) (json.RawMe
 		Stream: &stream,
 		Format: in.Schema,
 		Images: ollamaImages(in.Images),
+		Think:  c.think,
 	}
 
 	var raw string
@@ -169,6 +177,7 @@ func (c *OllamaCompleter) chatRequest(in *ChatRequest, system string) (*ollamaCh
 		Model:    c.model,
 		Messages: []ollamaMessage{{Role: "system", Content: system}},
 		Stream:   &stream,
+		Think:    c.think,
 	}
 	// Ollama names the tool a result is from, not the call.
 	toolNames := map[string]string{}

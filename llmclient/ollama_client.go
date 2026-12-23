@@ -29,6 +29,7 @@ type ollamaGenerateRequest struct {
 	Format   json.RawMessage `json:"format,omitempty"`
 	Images   [][]byte        `json:"images,omitempty"`
 	Options  map[string]any  `json:"options"`
+	Think    *bool           `json:"think,omitempty"`
 }
 
 type ollamaChatRequest struct {
@@ -37,6 +38,7 @@ type ollamaChatRequest struct {
 	Stream   *bool           `json:"stream,omitempty"`
 	Tools    []ollamaTool    `json:"tools,omitempty"`
 	Options  map[string]any  `json:"options"`
+	Think    *bool           `json:"think,omitempty"`
 }
 
 type ollamaMessage struct {
