@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,14 +22,20 @@ type fakeSMTP struct {
 	mu       sync.Mutex
 	commands []string
 	data     string
+	// replies answer a verb in place of the usual reply.
+	replies map[string]string
 }
 
-func newFakeSMTP(t *testing.T) *fakeSMTP {
+// newFakeSMTP takes pairs of a verb and the reply to give it.
+func newFakeSMTP(t *testing.T, replies ...string) *fakeSMTP {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
-	f := &fakeSMTP{addr: ln.Addr().String()}
+	f := &fakeSMTP{addr: ln.Addr().String(), replies: map[string]string{}}
+	for pair := range slices.Chunk(replies, 2) {
+		f.replies[pair[0]] = pair[1]
+	}
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -55,7 +62,12 @@ func (f *fakeSMTP) serve(conn net.Conn) {
 		f.mu.Lock()
 		f.commands = append(f.commands, cmd)
 		f.mu.Unlock()
-		switch verb := strings.ToUpper(strings.SplitN(cmd, " ", 2)[0]); verb {
+		verb := strings.ToUpper(strings.SplitN(cmd, " ", 2)[0])
+		if own, ok := f.replies[verb]; ok {
+			reply(own)
+			continue
+		}
+		switch verb {
 		case "EHLO", "HELO":
 			reply("250 fake")
 		case "MAIL", "RCPT":

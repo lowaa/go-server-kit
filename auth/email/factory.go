@@ -7,7 +7,8 @@ import "log/slog"
 // SMTP setting silently degrading to a no-op mailer in production --
 // callers that need that guarantee validate cfg.Backend themselves before
 // calling New (see Config.Backend). logger is injected (nil ->
-// slog.Default()) for LogSender's own logging.
+// slog.Default()) for LogSender's own logging, and for the warning that
+// LogSender was chosen, since a production log would then hold live links.
 func New(cfg *Config, logger *slog.Logger) Sender {
 	if logger == nil {
 		logger = slog.Default()
@@ -17,5 +18,6 @@ func New(cfg *Config, logger *slog.Logger) Sender {
 		s.requireTLS = cfg.SMTPRequireTLS
 		return s
 	}
+	logger.Warn("email is written to this log, one-time links included, and not sent: for development only", "backend", cfg.Backend)
 	return LogSender{logger: logger}
 }

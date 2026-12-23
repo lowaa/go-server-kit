@@ -41,3 +41,18 @@ func TestNew_LogsToTheLoggerGivenOrTheDefault(t *testing.T) {
 	assert.NotContains(t, byDefault.String(), "subject=two")
 	assert.Contains(t, given.String(), "subject=two")
 }
+
+// LogSender writes live links, so choosing it, a mistyped backend included,
+// is never silent.
+func TestNew_WarnsWhenMailGoesToTheLog(t *testing.T) {
+	for backend, warns := range map[string]bool{"log": true, "smpt": true, "smtp": false} {
+		var logs bytes.Buffer
+		New(&Config{Backend: backend}, slog.New(slog.NewTextHandler(&logs, nil)))
+		if warns {
+			assert.Contains(t, logs.String(), "level=WARN")
+			assert.Contains(t, logs.String(), "backend="+backend)
+		} else {
+			assert.Empty(t, logs.String())
+		}
+	}
+}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"mime"
 	"net"
 	"net/smtp"
@@ -19,6 +18,16 @@ var ErrHeaderInjection = errors.New("email: line break in an address")
 // ErrNoTLS means the server did not offer STARTTLS to a sender that
 // requires it.
 var ErrNoTLS = errors.New("email: server does not offer STARTTLS")
+
+// stageError is a send that failed, and how far it had got. It is kept apart
+// from err so that a log can say it without the server's words.
+type stageError struct {
+	stage string
+	err   error
+}
+
+func (e *stageError) Error() string { return "email: " + e.stage + ": " + e.err.Error() }
+func (e *stageError) Unwrap() error { return e.err }
 
 type SMTPSender struct {
 	host, port, user, pass, from string
@@ -46,7 +55,7 @@ func (s *SMTPSender) Send(ctx context.Context, to, subject, body string) error {
 
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(s.host, s.port))
 	if err != nil {
-		return fmt.Errorf("email: dial: %w", err)
+		return &stageError{stage: "dial", err: err}
 	}
 	// Tie the whole conversation to ctx, not only the dial.
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -58,7 +67,7 @@ func (s *SMTPSender) Send(ctx context.Context, to, subject, body string) error {
 	c, err := smtp.NewClient(conn, s.host)
 	if err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("email: greeting: %w", err)
+		return &stageError{stage: "greeting", err: err}
 	}
 	defer func() { _ = c.Close() }()
 
@@ -68,7 +77,7 @@ func (s *SMTPSender) Send(ctx context.Context, to, subject, body string) error {
 			cfg = &tls.Config{ServerName: s.host}
 		}
 		if err := c.StartTLS(cfg); err != nil {
-			return fmt.Errorf("email: starttls: %w", err)
+			return &stageError{stage: "starttls", err: err}
 		}
 	} else if s.requireTLS {
 		return ErrNoTLS
@@ -80,26 +89,29 @@ func (s *SMTPSender) Send(ctx context.Context, to, subject, body string) error {
 	// connection.
 	if s.user != "" {
 		if err := c.Auth(smtp.PlainAuth("", s.user, s.pass, s.host)); err != nil {
-			return fmt.Errorf("email: auth: %w", err)
+			return &stageError{stage: "auth", err: err}
 		}
 	}
 	if err := c.Mail(s.from); err != nil {
-		return fmt.Errorf("email: mail from: %w", err)
+		return &stageError{stage: "mail from", err: err}
 	}
 	if err := c.Rcpt(to); err != nil {
-		return fmt.Errorf("email: rcpt to: %w", err)
+		return &stageError{stage: "rcpt to", err: err}
 	}
 	w, err := c.Data()
 	if err != nil {
-		return fmt.Errorf("email: data: %w", err)
+		return &stageError{stage: "data", err: err}
 	}
 	if _, err := w.Write(msg); err != nil {
-		return fmt.Errorf("email: write: %w", err)
+		return &stageError{stage: "write", err: err}
 	}
 	if err := w.Close(); err != nil {
-		return fmt.Errorf("email: send via smtp: %w", err)
+		return &stageError{stage: "send via smtp", err: err}
 	}
-	return c.Quit()
+	if err := c.Quit(); err != nil {
+		return &stageError{stage: "quit", err: err}
+	}
+	return nil
 }
 
 // message builds the headers and body. The subject can carry text a user
