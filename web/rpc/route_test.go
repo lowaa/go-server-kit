@@ -417,6 +417,35 @@ func TestRoute_ABodyThatBreaksOffIsNotTheServersFault(t *testing.T) {
 	require.ErrorIs(t, read, rpc.ErrCanceled)
 }
 
+// hurried gives each caller no time at all.
+type hurried struct{ rpc.Authenticator }
+
+func (h hurried) Authenticate(ctx context.Context, call *rpc.Call) (context.Context, error) {
+	ctx, err := h.Authenticator.Authenticate(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, 0))
+	context.AfterFunc(ctx, cancel)
+	return ctx, nil
+}
+
+func TestRoute_ADeadlineItsAuthenticatorSetIsATimeout(t *testing.T) {
+	app := notesapp.New(t, &notesapp.Service{}, func(cfg *rpc.Config) { cfg.Authenticator = hurried{cfg.Authenticator} },
+		&rpc.Route{Pattern: "GET /f", Rule: rpc.Authenticated(), Serve: func(_ http.ResponseWriter, r *http.Request) error {
+			<-r.Context().Done()
+			return r.Context().Err()
+		}},
+		&rpc.Route{Pattern: "POST /f", Rule: rpc.Authenticated(), Serve: func(_ http.ResponseWriter, r *http.Request) error {
+			_, err := io.ReadAll(r.Body)
+			return err
+		}})
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		rec := send(app, method, "/f", bearerOf(app), brokenBody{io.ErrUnexpectedEOF})
+		assert.Equal(t, "timeout", toldBy(t, rec.Code, rec.Header(), rec.Body).detail.GetCode(), method)
+	}
+}
+
 func TestRoute_RemovesAnUploadsTemporaryFiles(t *testing.T) {
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)

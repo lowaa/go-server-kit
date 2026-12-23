@@ -108,7 +108,7 @@ func (h *routeHandler) serve(ctx context.Context, call *Call, w http.ResponseWri
 	}
 	r = r.WithContext(admitted)
 	if r.Body != nil && r.Body != http.NoBody {
-		r.Body = &routeBody{ReadCloser: r.Body, ctx: ctx}
+		r.Body = &routeBody{ReadCloser: r.Body, ctx: admitted}
 	}
 	defer func() {
 		// net/http removes an upload's temporary files only from the request
@@ -121,7 +121,7 @@ func (h *routeHandler) serve(ctx context.Context, call *Call, w http.ResponseWri
 	if large := (*http.MaxBytesError)(nil); errors.As(err, &large) && !h.s.cfg.Errors.known(err) {
 		return Refuse(ErrTooLarge, "the request is larger than the limit of %d bytes", large.Limit)
 	}
-	return h.s.ended(ctx, err)
+	return h.s.ended(admitted, err)
 }
 
 // routeBody says why a request couldn't be read, which would otherwise pass
@@ -137,7 +137,7 @@ func (b *routeBody) Read(p []byte) (int, error) {
 	switch {
 	case err == nil, errors.Is(err, io.EOF), errors.Is(err, http.ErrBodyReadAfterClose), errors.As(err, &large):
 		return n, err //nolint:wrapcheck // a reader's error is its caller's to compare
-	case errors.Is(err, os.ErrDeadlineExceeded):
+	case errors.Is(err, os.ErrDeadlineExceeded), errors.Is(b.ctx.Err(), context.DeadlineExceeded):
 		return n, fmt.Errorf("%w: %w", Refuse(ErrTimeout, "the request took too long to arrive"), err)
 	case b.ctx.Err() != nil:
 		return n, fmt.Errorf("%w: %w", ErrCanceled, err)
