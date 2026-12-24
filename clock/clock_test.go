@@ -2,6 +2,7 @@ package clock
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -53,21 +54,73 @@ func TestFakeStoppedTickerDoesNotFire(t *testing.T) {
 	}
 }
 
-func TestWithDeadlineCancelsWhenFakeAdvances(t *testing.T) {
+func TestWithDeadlineEndsWhenFakeAdvances(t *testing.T) {
 	f := NewFake(t0)
-	ctx, cancel := WithDeadline(context.Background(), f, t0.Add(time.Minute))
+	ctx, cancel := WithDeadline(t.Context(), f, t0.Add(time.Minute))
 	defer cancel()
+	child, stop := context.WithCancel(ctx)
+	defer stop()
 	f.BlockUntil(1)
 	require.NoError(t, ctx.Err())
 	f.Advance(time.Minute)
 	<-ctx.Done()
+	require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+	require.ErrorIs(t, context.Cause(ctx), context.DeadlineExceeded)
+	<-child.Done()
+	require.ErrorIs(t, child.Err(), context.DeadlineExceeded, "what derives from it ends the same way")
+	cancel()
+	require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded, "cancelling after it ended changes nothing")
 }
 
-func TestWithDeadlinePast(t *testing.T) {
-	f := NewFake(t0)
-	ctx, cancel := WithDeadline(context.Background(), f, t0.Add(-time.Second))
-	defer cancel()
-	require.Error(t, ctx.Err())
+// A deadline's context ends the same ways on the wall clock and on a Fake.
+func TestWithDeadlineEndsAsTheStandardLibrarys(t *testing.T) {
+	for name, c := range map[string]Clock{"real": Real{}, "fake": NewFake(t0)} {
+		t.Run(name, func(t *testing.T) {
+			at := c.Now().Add(time.Hour)
+
+			ctx, cancel := WithDeadline(t.Context(), c, at)
+			got, ok := ctx.Deadline()
+			require.True(t, ok)
+			require.Equal(t, at, got)
+			require.NoError(t, ctx.Err())
+			cancel()
+			require.ErrorIs(t, ctx.Err(), context.Canceled, "cancelled")
+			require.ErrorIs(t, context.Cause(ctx), context.Canceled)
+
+			parent, end := context.WithCancelCause(t.Context())
+			why := errors.New("why")
+			ctx, cancel = WithDeadline(parent, c, at)
+			defer cancel()
+			end(why)
+			require.ErrorIs(t, ctx.Err(), context.Canceled, "the parent cancelled")
+			require.ErrorIs(t, context.Cause(ctx), why)
+
+			parent, end = context.WithCancelCause(t.Context())
+			end(context.DeadlineExceeded)
+			ctx, cancel = WithDeadline(parent, c, c.Now().Add(-time.Second))
+			defer cancel()
+			require.ErrorIs(t, ctx.Err(), context.Canceled, "a parent cancelled before, with a deadline for its cause")
+			require.ErrorIs(t, context.Cause(ctx), context.DeadlineExceeded)
+			select {
+			case <-ctx.Done():
+			default:
+				require.Fail(t, "the parent ended before it was made")
+			}
+
+			ctx, cancel = WithDeadline(t.Context(), c, c.Now().Add(-time.Second))
+			defer cancel()
+			require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded, "already past")
+			require.ErrorIs(t, context.Cause(ctx), context.DeadlineExceeded)
+
+			early, stop := context.WithDeadline(t.Context(), c.Now().Add(time.Minute))
+			defer stop()
+			ctx, cancel = WithDeadline(early, c, c.Now().Add(24*time.Hour))
+			defer cancel()
+			parentAt, _ := early.Deadline()
+			got, _ = ctx.Deadline()
+			require.Equal(t, parentAt, got, "the parent's earlier deadline")
+		})
+	}
 }
 
 func TestRealTicks(t *testing.T) {
