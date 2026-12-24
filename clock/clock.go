@@ -6,7 +6,6 @@
 package clock
 
 import (
-	"context"
 	"time"
 )
 
@@ -50,28 +49,3 @@ func Or(c Clock) Clock {
 
 // Since is the time elapsed on c since t.
 func Since(c Clock, t time.Time) time.Duration { return c.Now().Sub(t) }
-
-// WithDeadline is context.WithDeadline measured on c: a context's own
-// deadline runs on the wall clock, which a Fake does not move.
-func WithDeadline(parent context.Context, c Clock, deadline time.Time) (context.Context, context.CancelFunc) {
-	// The wall clock has a native deadline, which frees its timer when the
-	// context ends early and reports Deadline().
-	if _, ok := c.(Real); ok {
-		return context.WithDeadline(parent, deadline)
-	}
-	ctx, cancel := context.WithCancel(parent)
-	d := deadline.Sub(c.Now())
-	if d <= 0 {
-		cancel()
-		return ctx, cancel
-	}
-	timer := c.After(d)
-	go func() {
-		select {
-		case <-timer:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-	return ctx, cancel
-}
