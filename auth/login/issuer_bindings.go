@@ -7,6 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/lowaa/go-server-kit/db/engine"
 )
 
 // GitHubIssuer is what GitHubProviderName binds to: a GitHub OAuth app has
@@ -20,11 +22,25 @@ func NormalizeIssuer(raw string) string {
 	return strings.TrimSuffix(strings.TrimSpace(raw), "/")
 }
 
-// Querier runs IssuerBindings' statements. It is pgx's shape, which each
-// service's own database package adapts to.
+// Querier runs IssuerBindings' statements: pgx's method names, so a pool and
+// a transaction both fit. FromEngine adapts the db package's own.
 type Querier interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// FromEngine adapts a db engine.Querier (an Engine, or a transaction) to a
+// Querier.
+func FromEngine(q engine.Querier) Querier { return engineQuerier{q} }
+
+type engineQuerier struct{ q engine.Querier }
+
+func (e engineQuerier) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	return e.q.ExecContext(ctx, sql, args...)
+}
+
+func (e engineQuerier) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return e.q.QueryRowContext(ctx, sql, args...)
 }
 
 // IssuerBindings binds each login provider's name to the issuer it was

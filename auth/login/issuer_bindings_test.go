@@ -11,58 +11,59 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lowaa/go-server-kit/auth/login"
+	"github.com/lowaa/go-server-kit/db/dbtest"
 )
 
-// fakeTable is global_auth_providers in memory: the insert keeps the first
-// issuer per name, as ON CONFLICT DO NOTHING does, and the select reads it
-// back. The SQL itself is exercised against a real schema by the services
-// that create the table.
-type fakeTable struct {
-	issuers map[string]string
-	failing error
+// failingQuerier fails the write with execErr, or else the read with rowErr.
+type failingQuerier struct{ execErr, rowErr error }
+
+func (f *failingQuerier) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, f.execErr
 }
 
-func (f *fakeTable) Exec(_ context.Context, _ string, args ...any) (pgconn.CommandTag, error) {
-	if f.failing != nil {
-		return pgconn.CommandTag{}, f.failing
-	}
-	name, issuer := args[0].(string), args[1].(string)
-	if _, ok := f.issuers[name]; !ok {
-		f.issuers[name] = issuer
-	}
-	return pgconn.CommandTag{}, nil
+func (f *failingQuerier) QueryRow(context.Context, string, ...any) pgx.Row {
+	return failingRow{f.rowErr}
 }
 
-func (f *fakeTable) QueryRow(_ context.Context, _ string, args ...any) pgx.Row {
-	return row{issuer: f.issuers[args[0].(string)]}
-}
+type failingRow struct{ err error }
 
-type row struct{ issuer string }
-
-func (r row) Scan(dest ...any) error {
-	*dest[0].(*string) = r.issuer
-	return nil
-}
+func (r failingRow) Scan(...any) error { return r.err }
 
 func TestRegisterBindsANameToItsFirstIssuer(t *testing.T) {
-	bindings := login.NewIssuerBindings(&fakeTable{issuers: map[string]string{}})
+	eng := dbtest.WithCommittedDB(t)
+	bindings := login.NewIssuerBindings(login.FromEngine(eng))
 	ctx := context.Background()
+	stored := func() string {
+		var issuer string
+		require.NoError(t, eng.QueryRowContext(ctx,
+			`SELECT issuer FROM global_auth_providers WHERE name = 'dex'`).Scan(&issuer))
+		return issuer
+	}
 
-	require.NoError(t, bindings.Register(ctx, "dex", "https://dex.example"))
+	require.NoError(t, bindings.Register(ctx, "dex", "https://dex.example/"))
+	assert.Equal(t, "https://dex.example", stored(), "stored without its trailing slash")
 	require.NoError(t, bindings.Register(ctx, "dex", "https://dex.example"), "a restart with the same issuer")
-	require.NoError(t, bindings.Register(ctx, "github", login.GitHubIssuer), "names are independent")
 	require.NoError(t, bindings.Register(ctx, "dex", "https://dex.example/"), "the same issuer with a trailing slash")
+	require.NoError(t, bindings.Register(ctx, "github", login.GitHubIssuer), "names are independent")
 
 	err := bindings.Register(ctx, "dex", "https://other.example")
 	require.Error(t, err, "the name may never move to another issuer")
 	assert.Contains(t, err.Error(), "https://dex.example")
 	assert.Contains(t, err.Error(), "https://other.example")
+	assert.Equal(t, "https://dex.example", stored(), "a refused issuer leaves the binding alone")
 }
 
-func TestRegisterReportsAFailedWrite(t *testing.T) {
+func TestRegisterReportsAFailedStatement(t *testing.T) {
 	down := errors.New("database down")
-	err := login.NewIssuerBindings(&fakeTable{failing: down}).Register(context.Background(), "dex", "https://dex.example")
-	assert.ErrorIs(t, err, down)
+	for name, q := range map[string]*failingQuerier{
+		"write": {execErr: down},
+		"read":  {rowErr: down},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := login.NewIssuerBindings(q).Register(context.Background(), "dex", "https://dex.example")
+			assert.ErrorIs(t, err, down)
+		})
+	}
 }
 
 func TestNormalizeIssuerIgnoresATrailingSlash(t *testing.T) {

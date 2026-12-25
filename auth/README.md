@@ -1,6 +1,6 @@
 # auth
 
-Authentication building blocks for Go services, each behind a small application-specific API. No package depends on a database; the one that touches SQL (`login`) takes a pgx-shaped `Querier`.
+Authentication building blocks for Go services, each behind a small application-specific API. Only `login` touches SQL: `IssuerBindings` takes a pgx-shaped `Querier`, which `login.FromEngine` makes from a [`db`](../db/README.md) engine or transaction.
 
 ```sh
 go get github.com/lowaa/go-server-kit
@@ -8,7 +8,7 @@ go get github.com/lowaa/go-server-kit
 
 | Package | |
 |---|---|
-| `auth` | Crypto and JWT primitives: password hashing, opaque tokens, JWT signing, CSRF tokens. |
+| `auth` | Crypto and JWT primitives: password hashing, opaque tokens, JWT signing, CSRF tokens. `NewSigner` panics on a secret under 32 bytes (`MinDerivedKeySecret`), so an unset one stops the program at startup. |
 | `authn` | The edge of a [huma](https://github.com/danielgtaylor/huma) API: every operation declares who may call it, users are resolved from a session cookie or bearer token, and browser writes are checked for CSRF. `BrowserGuard`'s checks also serve what isn't huma (`web/rpc`). |
 | `login` | The shared half of a login flow: GitHub or any OIDC issuer vouches for an identity, and open-redirect-safe return paths. Users and sessions stay with the service. |
 | `audit` | Security events as a log line plus a counter, with the action set left to each app. |
@@ -20,4 +20,4 @@ Test helpers live in `audit/audittest`, `authn/authntest` and `login/logintest`.
 
 ## Tests
 
-This library's tests are plain Go and need no database or Docker: `go test ./auth/...` from the repo root. The repo's `./test.sh` runs them with everything else, including lint. [`CONTRIBUTING.md`](../CONTRIBUTING.md) has the rest.
+Run `go test ./auth/...` from the repo root. `login`'s tests run its SQL on Postgres, so they need Docker; the other packages' are plain Go. The repo's `./test.sh` runs them with everything else, including lint. [`CONTRIBUTING.md`](../CONTRIBUTING.md) has the rest.

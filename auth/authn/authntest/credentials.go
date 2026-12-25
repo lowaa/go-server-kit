@@ -47,7 +47,8 @@ type RefusedToken struct {
 
 // CredentialsConfig says how to mint Credentials the app will verify.
 type CredentialsConfig struct {
-	// Secret is the app's JWT signing secret (auth.NewSigner's).
+	// Secret is the app's JWT signing secret (auth.NewSigner's), at least
+	// auth.MinDerivedKeySecret bytes.
 	Secret []byte
 	// CSRFSecret keys the app's auth.CSRFTokens; nil means Secret.
 	CSRFSecret []byte
@@ -72,6 +73,9 @@ type CredentialsConfig struct {
 // refresh token presented as an access token, and a token signed with
 // another secret, as another app or environment would issue.
 func NewCredentials(cfg *CredentialsConfig) (*Credentials, error) {
+	if len(cfg.Secret) < auth.MinDerivedKeySecret {
+		return nil, fmt.Errorf("authntest: the signing secret must be at least %d bytes, got %d", auth.MinDerivedKeySecret, len(cfg.Secret))
+	}
 	now := cfg.Now
 	if now == nil {
 		now = time.Now

@@ -8,8 +8,8 @@ import (
 	"golang.org/x/crypto/hkdf"
 )
 
-// MinDerivedKeySecret is the least secret DeriveKey accepts: HMAC-SHA256's
-// own key size.
+// MinDerivedKeySecret is the least secret DeriveKey and NewSigner accept:
+// HMAC-SHA256's own key size.
 const MinDerivedKeySecret = 32
 
 // DeriveKey derives a 32-byte key from secret with HKDF-SHA256 under label.

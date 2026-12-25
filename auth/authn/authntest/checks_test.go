@@ -272,8 +272,10 @@ func TestCredentialsCSRFSecretDefaultsToTheSigningSecret(t *testing.T) {
 	assert.True(t, tokens.Valid(claims.SessionID, creds.CSRFToken))
 	assert.False(t, tokens.Valid(claims.SessionID, creds.OtherSessionCSRFToken))
 
-	_, err = authntest.NewCredentials(&authntest.CredentialsConfig{Secret: []byte("short")})
+	_, err = authntest.NewCredentials(&authntest.CredentialsConfig{Secret: secret, CSRFSecret: []byte("short")})
 	assert.Error(t, err, "a secret too short to key CSRF tokens")
+	_, err = authntest.NewCredentials(&authntest.CredentialsConfig{Secret: []byte("short"), CSRFSecret: other})
+	assert.Error(t, err, "a secret too short to sign tokens")
 }
 
 func TestCredentialsTamperedClaimsNameAnotherTenant(t *testing.T) {
