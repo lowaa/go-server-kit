@@ -19,25 +19,34 @@ import (
 // path is whatever the caller sent.
 const unmatchedRoute = "unmatched"
 
-// Option turns on an optional feature of Logging or Recover.
+// Option changes what Logging or Recover puts in its log line.
 type Option func(*options)
 
 type options struct {
-	routeLabels bool
-	panicSites  bool
+	paths       bool
+	panicValues bool
 }
 
-// WithRouteLabels logs the matched route template ("GET /api/tests/{id}")
-// under "route" instead of the request path. Use it where a path can carry
-// ids or names that must not reach the logs.
-func WithRouteLabels() Option { return func(o *options) { o.routeLabels = true } }
+// WithPaths logs the request path under "path" instead of the matched route
+// template under "route". A path can carry ids and names, so only where
+// none can should a caller ask for it.
+func WithPaths() Option { return func(o *options) { o.paths = true } }
 
-// WithPanicSites makes Recover log only the panic value's type, plus a
-// stable id of the panicking stack and the panicking frame's file:line,
-// instead of the value itself. A panic value can embed request data (an
-// index into a slice of the caller's input, a failed type assertion on
-// their JSON). Implies route labels in Recover's log line.
-func WithPanicSites() Option { return func(o *options) { o.panicSites = true } }
+// WithPanicValues makes Recover log the panic value under "err" instead of
+// its type, a stable id of the panicking stack and the panicking frame's
+// file:line. A panic value can embed request data (an index into a slice of
+// the caller's input, a failed type assertion on their JSON).
+func WithPanicValues() Option { return func(o *options) { o.panicValues = true } }
+
+// WithRouteLabels does nothing: route labels are the default.
+//
+// Deprecated: drop it; WithPaths asks for paths instead.
+func WithRouteLabels() Option { return func(*options) {} }
+
+// WithPanicSites does nothing: panic sites are the default.
+//
+// Deprecated: drop it; WithPanicValues asks for panic values instead.
+func WithPanicSites() Option { return func(*options) {} }
 
 func newOptions(opts []Option) *options {
 	o := &options{}
@@ -49,10 +58,10 @@ func newOptions(opts []Option) *options {
 
 // requestAttr is the attribute that identifies the request in a log line.
 func (o *options) requestAttr(r *http.Request) slog.Attr {
-	if o.routeLabels {
-		return slog.String("route", routeOf(r))
+	if o.paths {
+		return slog.String("path", r.URL.Path)
 	}
-	return slog.String("path", r.URL.Path)
+	return slog.String("route", routeOf(r))
 }
 
 // Logging applies to every route -- structured per-request logging via
@@ -93,14 +102,14 @@ func Recover(next http.Handler, logHandler slog.Handler, opts ...Option) http.Ha
 				if rec == http.ErrAbortHandler {
 					panic(rec)
 				}
-				if o.panicSites {
+				if o.panicValues {
+					logger.LogAttrs(r.Context(), slog.LevelError, "panic recovered",
+						slog.Any("err", rec), o.requestAttr(r))
+				} else {
 					stackID, site := panicSite()
 					logger.LogAttrs(r.Context(), slog.LevelError, "panic recovered",
 						slog.String("panic_type", fmt.Sprintf("%T", rec)), slog.String("stack_id", stackID),
-						slog.String("site", site), slog.String("route", routeOf(r)))
-				} else {
-					logger.LogAttrs(r.Context(), slog.LevelError, "panic recovered",
-						slog.Any("err", rec), o.requestAttr(r))
+						slog.String("site", site), o.requestAttr(r))
 				}
 				httpx.WriteError(w, http.StatusInternalServerError, "internal server error")
 			}

@@ -6,7 +6,8 @@ An injectable clock: services take a `clock.Clock` instead of calling
 is the wall clock; `clocktest` has `Fixed` and `Stepped` clocks for tests that
 only read the time. `clock.WithDeadline` is `context.WithDeadline` measured on
 any of them, and ends the same way: `context.DeadlineExceeded` once a Fake
-is advanced past the deadline.
+is advanced past the deadline. `clock.WithTimeout` is the same at a duration
+from the clock's now, and takes a nil clock as the wall clock.
 
 ```sh
 go get github.com/lowaa/go-server-kit

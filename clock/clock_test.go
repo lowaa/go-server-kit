@@ -73,6 +73,40 @@ func TestWithDeadlineEndsWhenFakeAdvances(t *testing.T) {
 }
 
 // A deadline's context ends the same ways on the wall clock and on a Fake.
+func TestWithTimeoutEndsWhenFakeAdvancesPastIt(t *testing.T) {
+	f := NewFake(t0)
+	f.Advance(time.Hour) // the timeout runs from the clock's now, not from t0
+	ctx, cancel := WithTimeout(t.Context(), f, time.Minute)
+	defer cancel()
+	deadline, ok := ctx.Deadline()
+	require.True(t, ok)
+	require.Equal(t, t0.Add(time.Hour+time.Minute), deadline)
+	f.BlockUntil(1)
+	f.Advance(time.Minute - time.Nanosecond)
+	require.NoError(t, ctx.Err())
+	f.Advance(time.Nanosecond)
+	<-ctx.Done()
+	require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+}
+
+func TestWithTimeoutTakesNilAsTheWallClock(t *testing.T) {
+	before := time.Now()
+	ctx, cancel := WithTimeout(t.Context(), nil, time.Hour)
+	after := time.Now()
+	deadline, ok := ctx.Deadline()
+	require.True(t, ok)
+	require.False(t, deadline.Before(before.Add(time.Hour)))
+	require.False(t, deadline.After(after.Add(time.Hour)))
+	cancel()
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+
+	// A timeout already past ends the context at once, with no waiting.
+	ctx, cancel = WithTimeout(t.Context(), nil, -time.Second)
+	defer cancel()
+	<-ctx.Done()
+	require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+}
+
 func TestWithDeadlineEndsAsTheStandardLibrarys(t *testing.T) {
 	for name, c := range map[string]Clock{"real": Real{}, "fake": NewFake(t0)} {
 		t.Run(name, func(t *testing.T) {

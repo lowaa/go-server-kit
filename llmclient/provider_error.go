@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"regexp"
 )
 
@@ -62,11 +63,18 @@ func providerCode(raw json.RawMessage) string {
 // any error a provider sends, short of a whole echoed request.
 const maxLoggedBody = 4 << 10
 
+// maxAnswerBytes bounds a provider's response. For Ollama: an answer's one
+// line, as Ollama's client did, and its lines together when the server
+// streams anyway, which that client left unbounded. For OpenRouter: the
+// whole body, whose base URL can be any server's.
+const maxAnswerBytes = 8 << 20
+
 type options struct {
 	logHandler    slog.Handler
 	dataPolicy    *DataPolicy
 	maxImageBytes int
 	noThinking    bool
+	httpClient    *http.Client
 }
 
 // Option configures a Completer's constructor.
@@ -109,6 +117,14 @@ func WithoutThinking() Option {
 	return func(o *options) { o.noThinking = true }
 }
 
+// WithHTTPClient is the client requests go through; http.DefaultClient
+// unless given (or given nil). Neither sets a timeout of its own: a call
+// lasts as long as its context, so a client with one bounds every call
+// with it, a generation that legitimately takes minutes included.
+func WithHTTPClient(c *http.Client) Option {
+	return func(o *options) { o.httpClient = c }
+}
+
 func applyOptions(opts []Option) *options {
 	o := &options{logHandler: slog.DiscardHandler, maxImageBytes: DefaultMaxImageBytes}
 	for _, opt := range opts {
@@ -116,6 +132,9 @@ func applyOptions(opts []Option) *options {
 	}
 	if o.logHandler == nil {
 		o.logHandler = slog.DiscardHandler
+	}
+	if o.httpClient == nil {
+		o.httpClient = http.DefaultClient
 	}
 	return o
 }

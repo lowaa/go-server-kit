@@ -201,15 +201,9 @@ func (o orderedObject[V]) MarshalJSON() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-const (
-	// maxOllamaAnswerBytes bounds a response: its one line, as Ollama's
-	// client did, and its lines together when the server streams anyway,
-	// which that client left unbounded.
-	maxOllamaAnswerBytes = 8 << 20
-	// maxOllamaErrorBytes bounds what is read of an error response. Only
-	// its first line is used, and only maxLoggedBody of that is logged.
-	maxOllamaErrorBytes = 64 << 10
-)
+// maxOllamaErrorBytes bounds what is read of an error response. Only its
+// first line is used, and only maxLoggedBody of that is logged.
+const maxOllamaErrorBytes = 64 << 10
 
 // ollamaStatusError is an error status from the server. Its text is what
 // Ollama's client gave (and so what is logged): the status, then the
@@ -312,11 +306,11 @@ func (c *ollamaClient) stream(ctx context.Context, endpoint string, body any, fn
 		return statusError(resp)
 	}
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64<<10), maxOllamaAnswerBytes)
+	scanner.Buffer(make([]byte, 0, 64<<10), maxAnswerBytes)
 	read := 0
 	for scanner.Scan() {
 		line := scanner.Bytes()
-		if read += len(line); read > maxOllamaAnswerBytes {
+		if read += len(line); read > maxAnswerBytes {
 			return errAnswerTooLong
 		}
 		if len(bytes.TrimSpace(line)) == 0 {

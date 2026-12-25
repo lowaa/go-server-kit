@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"net/url"
 )
 
@@ -44,10 +43,11 @@ func NewOllamaCompleter(host, model string, opts ...Option) (*OllamaCompleter, e
 	if err != nil {
 		return nil, fmt.Errorf("llmclient: parse ollama host %q: %w", host, err)
 	}
-	if applyOptions(opts).dataPolicy != nil {
+	o := applyOptions(opts)
+	if o.dataPolicy != nil {
 		return nil, errors.New("llmclient: a data policy is OpenRouter's provider routing; an Ollama server has no providers to route between")
 	}
-	return newOllamaCompleter(newOllamaClient(base, http.DefaultClient), model, opts...), nil
+	return newOllamaCompleter(newOllamaClient(base, o.httpClient), model, opts...), nil
 }
 
 func newOllamaCompleter(client ollamaGenerator, model string, opts ...Option) *OllamaCompleter {

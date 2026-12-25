@@ -44,6 +44,13 @@ func WithDeadline(parent context.Context, c Clock, deadline time.Time) (context.
 	return ctx, cancel
 }
 
+// WithTimeout is WithDeadline at d from c's now: context.WithTimeout
+// measured on c. A nil c is the wall clock.
+func WithTimeout(parent context.Context, c Clock, d time.Duration) (context.Context, context.CancelFunc) {
+	c = Or(c)
+	return WithDeadline(parent, c, c.Now().Add(d))
+}
+
 // deadlineCtx is a deadline a clock other than the wall clock ends.
 //
 // inner, a context.WithCancelCause, holds the parent's values and the Cause,
