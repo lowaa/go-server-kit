@@ -31,6 +31,9 @@ func WriteFileAtomic(path string, data []byte, mode fs.FileMode) error {
 // then gets exactly mode, whatever the umask, and is synced and renamed.
 //
 // path's directory must exist. A symlink at path is replaced, not followed.
+//
+// The guarantees are for Unix: elsewhere a rename may not be atomic, and
+// Windows keeps only mode's owner-write bit.
 func ReplaceFile(path string, mode fs.FileMode, fill func(tmp *os.File) error) error {
 	if err := replaceFile(path, mode, fill); err != nil {
 		return fmt.Errorf("fsx: replacing %s: %w", path, err)

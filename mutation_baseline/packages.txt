@@ -43,3 +43,4 @@
 ./privacy/otelproxy
 ./sectest
 ./auth/authn/authntest
+./fsx

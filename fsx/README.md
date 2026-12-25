@@ -36,6 +36,8 @@ err := fsx.ReplaceFile(path, 0o600, func(tmp *os.File) error {
 - The directory must exist, and the user must be able to create files in it.
 - **A symlink at the path is replaced, not followed.** To write through one,
   resolve it first (`filepath.EvalSymlinks`).
+- These guarantees are for Unix. Go doesn't promise an atomic rename elsewhere,
+  and Windows keeps only the mode's owner-write bit.
 - Concurrent writers of one path all succeed, and the last rename wins. There
   is no lock: a `fill` that checks the original hasn't changed only narrows the
   window. The sync comes after `fill` returns and can be slow, so call
