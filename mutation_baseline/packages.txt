@@ -19,6 +19,7 @@
 ./web/server
 ./web/rpc
 ./web/rpc/rpctest
+./logsafe
 ./llmusage
 ./llmusage/internal/pricegen
 ./llmusage/llmusagetest
