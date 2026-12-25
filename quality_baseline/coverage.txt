@@ -11,16 +11,17 @@
 ./auth/login 88.8
 ./auth/login/logintest 93.3
 ./auth/ratelimit 98.7
-./clock 95.3
+./clock 97.5
 ./clock/clocktest 100.0
 ./db/cmd/dbtool 80.6
 ./db/cmd/demo-api 0.0
-./db/dbtest 79.8
+./db/dbtest 81.9
 ./db/engine 98.7
+./db/internal/catalog 100.0
 ./db/internal/dbtestutil 82.1
 ./db/internal/demo 75.0
 ./db/internal/migrationgen 81.1
-./db/migrations 87.8
+./db/migrations 91.3
 ./db/pgerr 100.0
 ./db/tenancy 90.5
 ./deidentify 96.4
@@ -58,4 +59,4 @@
 ./web/rpc/internal/notesapp 98.1
 ./web/rpc/rpctest 93.9
 ./web/server 100.0
-total 92.8
+total 93.0

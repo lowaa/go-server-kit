@@ -4,11 +4,14 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
 	"github.com/lowaa/go-server-kit/db/engine"
+	"github.com/lowaa/go-server-kit/db/internal/catalog"
 	"github.com/lowaa/go-server-kit/db/tenancy"
 	"github.com/lowaa/go-server-kit/sectest"
 )
@@ -37,6 +40,9 @@ type IsolationTable struct {
 	// should let every tenant in, so that only the tenant policy can keep
 	// them apart. An error is a finding.
 	Setup func(ctx context.Context, q engine.Querier) error
+	// Exempt, when set, is why the table is deliberately left out: only its
+	// Name is read then, and nothing about it is checked.
+	Exempt string
 }
 
 // CheckTenantIsolation checks, against the live schema behind eng, that a
@@ -44,6 +50,10 @@ type IsolationTable struct {
 // table, owner commits a row through its own TenantTx, which then sees it;
 // other's TenantTx can neither read, update, delete it nor insert a row
 // in owner's name; and a transaction with no tenant cannot read it.
+//
+// It also checks that tables leaves none out: every table in the schema
+// must be listed, prefixed global_, or listed with a reason in Exempt. So
+// list them all in one call.
 //
 // It commits, so eng is a Mode B engine (WithCommittedDB) whose clone is
 // dropped after the test, connected as the app role: a superuser or table
@@ -54,11 +64,38 @@ type IsolationTable struct {
 // migrations.CheckLiveTenantInvariants checks every table's RLS flags and
 // policy exist; this checks the policies keep tenants apart.
 func CheckTenantIsolation(eng engine.Engine, owner, other uuid.UUID, tables ...*IsolationTable) *sectest.Report {
+	ctx := context.Background()
 	r := &sectest.Report{}
 	for _, table := range tables {
-		(&isolationCheck{eng: eng, owner: owner, other: other, table: table, report: r}).run(context.Background())
+		if table.Exempt != "" {
+			continue
+		}
+		(&isolationCheck{eng: eng, owner: owner, other: other, table: table, report: r}).run(ctx)
 	}
+	checkNoneLeftOut(ctx, r, eng, tables)
 	return r
+}
+
+// checkNoneLeftOut reports the schema's tables that listed doesn't mention:
+// nothing else would say that they went unchecked.
+func checkNoneLeftOut(ctx context.Context, r *sectest.Report, eng engine.Engine, listed []*IsolationTable) {
+	const guarantee = "every table in the schema is listed, global or exempt"
+	tables, err := catalog.Tables(ctx, eng)
+	if err != nil {
+		r.Addf(guarantee, false, "%v", err)
+		return
+	}
+	if len(tables) == 0 {
+		r.Addf(guarantee, false, "the schema has no tables: is it migrated?")
+		return
+	}
+	var leftOut []string
+	for _, table := range tables {
+		if !table.Global() && !slices.ContainsFunc(listed, func(l *IsolationTable) bool { return l.Name == table.Name }) {
+			leftOut = append(leftOut, table.Name)
+		}
+	}
+	r.Addf(guarantee, len(leftOut) == 0, "not checked: %s", strings.Join(leftOut, ", "))
 }
 
 // AssertTenantIsolation is CheckTenantIsolation, failing t on each broken

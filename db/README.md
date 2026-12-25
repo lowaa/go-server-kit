@@ -330,7 +330,11 @@ version number worked out automatically, rather than creating one by hand.
   "desired schema" file, no ORM auto-migrate at runtime.
 - CI runs a lint pass over migration files enforcing the two global/tenant
   invariants described above (no RLS on `global_*`, no `tenant_id` on
-  `global_*`), catching misclassification before merge.
+  `global_*`), catching misclassification before merge. It reads every form
+  of `CREATE TABLE`, and reports one whose table name it can't read. An app
+  also runs `CheckLiveTenantInvariants` on its migrated schema, which sees
+  what a file-by-file lint can't: a later migration that drops a policy, or
+  a table made by SQL built at run time.
 
 ### Responsibilities of the `migrations` package
 - Thin wrapper around golang-migrate exposing roughly:
@@ -424,6 +428,8 @@ transaction, since golang-migrate manages its own transactions internally.
   another tenant's reach (read, update, delete, insert in its name) and
   unreadable with no tenant set, while its owner still sees it. A table
   whose policies read a second setting sets it in `IsolationTable.Setup`.
+  Every table must be in that one call's list: one that is neither listed,
+  `global_` nor given a reason in `IsolationTable.Exempt` is reported.
   It returns a `sectest.Report` naming each guarantee it checked.
 - **Failure mode coverage**: a test asserting that queries run without
   setting `app.current_tenant` at all return zero rows (proves fail-closed

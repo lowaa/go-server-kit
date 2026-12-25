@@ -15,7 +15,7 @@ report with nothing in it fails too: an empty route list proves nothing.
 | `CheckAuthentication` | `auth/authn/authntest` | A protected route answers 401 to no credential, an expired token, a tampered signature, tampered claims, an unsigned token, a refresh token and another secret's token, in the cookie and as a bearer token, and accepts a valid session. |
 | `CheckCSRF` | `auth/authn/authntest` | A write answers 403 to no CSRF token, another session's, a malformed one, the right one from another origin and the right one with no origin, and accepts the right one from the app's origin. |
 | `CheckAccess`, `CheckBrowser` | `web/rpc/rpctest` | Every method of a ConnectRPC server refuses each kind of caller it isn't for, before reading the request, and admits the others; a cookie call, reads by GET included, needs a live session, its CSRF token and the app's origin. |
-| `CheckTenantIsolation` | `db/dbtest` | A row one tenant commits can't be read, updated, deleted or inserted in its name by another tenant, nor read with no tenant set; its owner sees it. |
+| `CheckTenantIsolation` | `db/dbtest` | A row one tenant commits can't be read, updated, deleted or inserted in its name by another tenant, nor read with no tenant set; its owner sees it. No table in the schema is left off the list. |
 
 The checks assert properties, not the kit's exact header strings, so an app
 serving pages with its own CSP passes as long as the guarantees hold. Each
