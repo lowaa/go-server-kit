@@ -7,7 +7,7 @@
 ./auth/authn 98.9
 ./auth/authn/authntest 90.9
 ./auth/clientip 96.0
-./auth/email 89.7
+./auth/email 94.5
 ./auth/login 89.3
 ./auth/login/logintest 93.3
 ./auth/ratelimit 98.7

@@ -40,18 +40,34 @@ type outboxMessage struct {
 	to, subject, body string
 }
 
-// OutboxConfig sizes the queue and bounds each send.
+const (
+	DefaultQueueSize   = 256
+	DefaultSendTimeout = 30 * time.Second
+)
+
+// OutboxConfig sizes the queue and bounds each send. Its zero value works:
+// taken literally, no queue and no time to send would drop every message.
 type OutboxConfig struct {
-	QueueSize   int
+	// QueueSize is how many messages may wait. Zero or less means
+	// DefaultQueueSize.
+	QueueSize int
+	// SendTimeout bounds each send. Zero or less means DefaultSendTimeout.
 	SendTimeout time.Duration
 }
 
 func NewOutbox(sender Sender, cfg *OutboxConfig, logHandler slog.Handler) *Outbox {
+	queueSize, timeout := cfg.QueueSize, cfg.SendTimeout
+	if queueSize <= 0 {
+		queueSize = DefaultQueueSize
+	}
+	if timeout <= 0 {
+		timeout = DefaultSendTimeout
+	}
 	o := &Outbox{
 		sender:  sender,
 		logger:  slog.New(logHandler),
-		timeout: cfg.SendTimeout,
-		queue:   make(chan outboxMessage, cfg.QueueSize),
+		timeout: timeout,
+		queue:   make(chan outboxMessage, queueSize),
 		done:    make(chan struct{}),
 	}
 	go o.run()

@@ -15,8 +15,8 @@ import (
 // start another of the sender's choosing.
 var ErrHeaderInjection = errors.New("email: line break in an address")
 
-// ErrNoTLS means the server did not offer STARTTLS to a sender that
-// requires it.
+// ErrNoTLS means the server did not offer STARTTLS, and the
+// sender's config doesn't set SMTPAllowPlaintext.
 var ErrNoTLS = errors.New("email: server does not offer STARTTLS")
 
 // stageError is a send that failed, and how far it had got. It is kept apart
@@ -31,18 +31,22 @@ func (e *stageError) Unwrap() error { return e.err }
 
 type SMTPSender struct {
 	host, port, user, pass, from string
-	// requireTLS refuses to send without STARTTLS. net/smtp upgrades
-	// opportunistically -- only if the server advertises it -- so anyone on
-	// the path can strip the advertisement and read what follows, which
-	// for this package is activation and password-reset links.
-	requireTLS bool
+	// allowPlaintext sends without STARTTLS when the server doesn't
+	// advertise it. Anyone on the path can strip the advertisement and read
+	// what follows, which for this package is activation and password-reset
+	// links.
+	allowPlaintext bool
 	// tlsConfig is for tests, which talk to a server with its own
 	// certificate; nil means verify against the host name as usual.
 	tlsConfig *tls.Config
 }
 
-func NewSMTPSender(host, port, user, pass, from string) *SMTPSender {
-	return &SMTPSender{host: host, port: port, user: user, pass: pass, from: from}
+// NewSMTPSender uses cfg's From and SMTP fields, and ignores its Backend.
+func NewSMTPSender(cfg *Config) *SMTPSender {
+	return &SMTPSender{
+		host: cfg.SMTPHost, port: cfg.SMTPPort, user: cfg.SMTPUser, pass: cfg.SMTPPass,
+		from: cfg.From, allowPlaintext: cfg.SMTPAllowPlaintext,
+	}
 }
 
 // Send delivers one plain-text message. The connection honours ctx: a
@@ -79,7 +83,7 @@ func (s *SMTPSender) Send(ctx context.Context, to, subject, body string) error {
 		if err := c.StartTLS(cfg); err != nil {
 			return &stageError{stage: "starttls", err: err}
 		}
-	} else if s.requireTLS {
+	} else if !s.allowPlaintext {
 		return ErrNoTLS
 	}
 
