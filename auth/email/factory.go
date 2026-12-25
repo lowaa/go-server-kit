@@ -1,23 +1,30 @@
 package email
 
-import "log/slog"
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+)
 
-// New selects a Sender implementation per cfg.Backend. Explicit selection
-// (not inferred from SMTPHost's presence) avoids a misconfigured/missing
-// SMTP setting silently degrading to a no-op mailer in production --
-// callers that need that guarantee validate cfg.Backend themselves before
-// calling New (see Config.Backend). logger is injected (nil ->
+// ErrUnknownBackend means Config.Backend names no Sender.
+var ErrUnknownBackend = errors.New("email: unknown backend")
+
+// New selects a Sender implementation per cfg.Backend. A missing or mistyped
+// backend is an error, never a fallback: LogSender in production would write
+// live links to the log and send nothing. logger is injected (nil ->
 // slog.Default()) for LogSender's own logging, and for the warning that
-// LogSender was chosen, since a production log would then hold live links.
-func New(cfg *Config, logger *slog.Logger) Sender {
+// LogSender was chosen.
+func New(cfg *Config, logger *slog.Logger) (Sender, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	if cfg.Backend == "smtp" {
-		s := NewSMTPSender(cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPUser, cfg.SMTPPass, cfg.From)
-		s.requireTLS = cfg.SMTPRequireTLS
-		return s
+	switch cfg.Backend {
+	case "smtp":
+		return NewSMTPSender(cfg), nil
+	case "log":
+		logger.Warn("email is written to this log, one-time links included, and not sent: for development only", "backend", cfg.Backend)
+		return LogSender{logger: logger}, nil
+	default:
+		return nil, fmt.Errorf("%w %q: want \"smtp\" or \"log\"", ErrUnknownBackend, cfg.Backend)
 	}
-	logger.Warn("email is written to this log, one-time links included, and not sent: for development only", "backend", cfg.Backend)
-	return LogSender{logger: logger}
 }

@@ -48,6 +48,40 @@ func TestOutbox_CloseSendsWhatIsQueued(t *testing.T) {
 	assert.Equal(t, []string{"a@example.test|one|body one", "b@example.test|two|body two"}, s.messages())
 }
 
+// deadlineSender records the time its last send was given. Read it once the
+// outbox is closed.
+type deadlineSender struct {
+	recordingSender
+	given time.Duration
+}
+
+func (s *deadlineSender) Send(ctx context.Context, to, subject, body string) error {
+	deadline, _ := ctx.Deadline()
+	s.given = time.Until(deadline)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.recordingSender.Send(ctx, to, subject, body)
+}
+
+// A config left empty, or with nonsense in it, still delivers.
+func TestOutbox_AnUnsetConfigTakesTheDefaults(t *testing.T) {
+	for name, cfg := range map[string]*OutboxConfig{
+		"zero":     {},
+		"negative": {QueueSize: -1, SendTimeout: -time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &deadlineSender{}
+			o := NewOutbox(s, cfg, slog.NewTextHandler(&bytes.Buffer{}, nil))
+			assert.Equal(t, DefaultQueueSize, cap(o.queue))
+			o.Enqueue("a@example.test", "one", "body one")
+			o.Close()
+			assert.Equal(t, []string{"a@example.test|one|body one"}, s.messages())
+			assert.InDelta(t, DefaultSendTimeout, s.given, float64(DefaultSendTimeout/2))
+		})
+	}
+}
+
 // A request must never wait on the mail server: a full queue drops.
 func TestOutbox_FullQueueDropsWithoutBlocking(t *testing.T) {
 	s := &recordingSender{block: make(chan struct{})}
@@ -101,7 +135,7 @@ func TestOutbox_ARefusalIsLoggedByStageAndCodeAlone(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeSMTP(t, tc.verb, tc.reply)
 			var logs bytes.Buffer
-			o := NewOutbox(f.sender(t, false), &OutboxConfig{QueueSize: 1, SendTimeout: 5 * time.Second}, slog.NewTextHandler(&logs, nil))
+			o := NewOutbox(f.sender(t, true), &OutboxConfig{QueueSize: 1, SendTimeout: 5 * time.Second}, slog.NewTextHandler(&logs, nil))
 			o.Enqueue("someone@example.test", "Ada invited you", "secret-link")
 			o.Close()
 

@@ -3,7 +3,10 @@ package email
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"net"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +27,10 @@ type fakeSMTP struct {
 	data     string
 	// replies answer a verb in place of the usual reply.
 	replies map[string]string
+	// tls, when set, makes the server offer STARTTLS. secured is the
+	// commands that came after the upgrade.
+	tls     *tls.Config
+	secured []string
 }
 
 // newFakeSMTP takes pairs of a verb and the reply to give it.
@@ -36,6 +43,28 @@ func newFakeSMTP(t *testing.T, replies ...string) *fakeSMTP {
 	for pair := range slices.Chunk(replies, 2) {
 		f.replies[pair[0]] = pair[1]
 	}
+	f.listen(ln)
+	return f
+}
+
+// newTLSFakeSMTP offers STARTTLS, and returns the pool that trusts its
+// certificate.
+func newTLSFakeSMTP(t *testing.T) (*fakeSMTP, *x509.CertPool) {
+	t.Helper()
+	https := httptest.NewTLSServer(nil)
+	t.Cleanup(https.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(https.Certificate())
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	f := &fakeSMTP{addr: ln.Addr().String(), tls: &tls.Config{Certificates: https.TLS.Certificates, MinVersion: tls.VersionTLS12}}
+	f.listen(ln)
+	return f, roots
+}
+
+func (f *fakeSMTP) listen(ln net.Listener) {
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -45,12 +74,12 @@ func newFakeSMTP(t *testing.T, replies ...string) *fakeSMTP {
 			go f.serve(conn)
 		}
 	}()
-	return f
 }
 
 func (f *fakeSMTP) serve(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 	r := bufio.NewReader(conn)
+	secure := false
 	reply := func(s string) { _, _ = conn.Write([]byte(s + "\r\n")) }
 	reply("220 fake ready")
 	for {
@@ -61,6 +90,9 @@ func (f *fakeSMTP) serve(conn net.Conn) {
 		cmd := strings.TrimRight(line, "\r\n")
 		f.mu.Lock()
 		f.commands = append(f.commands, cmd)
+		if secure {
+			f.secured = append(f.secured, cmd)
+		}
 		f.mu.Unlock()
 		verb := strings.ToUpper(strings.SplitN(cmd, " ", 2)[0])
 		if own, ok := f.replies[verb]; ok {
@@ -69,7 +101,17 @@ func (f *fakeSMTP) serve(conn net.Conn) {
 		}
 		switch verb {
 		case "EHLO", "HELO":
+			if f.tls != nil && !secure {
+				reply("250-fake")
+				reply("250 STARTTLS")
+				continue
+			}
 			reply("250 fake")
+		case "STARTTLS":
+			reply("220 go ahead")
+			conn = tls.Server(conn, f.tls)
+			r = bufio.NewReader(conn)
+			secure = true
 		case "MAIL", "RCPT":
 			reply("250 ok")
 		case "DATA":
@@ -98,13 +140,11 @@ func (f *fakeSMTP) serve(conn net.Conn) {
 	}
 }
 
-func (f *fakeSMTP) sender(t *testing.T, requireTLS bool) *SMTPSender {
+func (f *fakeSMTP) sender(t *testing.T, allowPlaintext bool) *SMTPSender {
 	t.Helper()
 	host, port, err := net.SplitHostPort(f.addr)
 	require.NoError(t, err)
-	s := NewSMTPSender(host, port, "", "", "noreply@example.com")
-	s.requireTLS = requireTLS
-	return s
+	return NewSMTPSender(&Config{SMTPHost: host, SMTPPort: port, From: "noreply@example.com", SMTPAllowPlaintext: allowPlaintext})
 }
 
 func (f *fakeSMTP) received() (commands []string, data string) {
@@ -121,7 +161,7 @@ func ctx(t *testing.T) context.Context {
 
 func TestSMTPSendsAMessage(t *testing.T) {
 	f := newFakeSMTP(t)
-	require.NoError(t, f.sender(t, false).Send(ctx(t), "user@example.com", "Hello", "the body"))
+	require.NoError(t, f.sender(t, true).Send(ctx(t), "user@example.com", "Hello", "the body"))
 
 	_, data := f.received()
 	assert.Contains(t, data, "To: user@example.com\r\n")
@@ -129,25 +169,72 @@ func TestSMTPSendsAMessage(t *testing.T) {
 	assert.Contains(t, data, "the body")
 }
 
-// Requiring TLS means refusing a server that does not offer it, before a
-// single header of the message is sent.
-func TestSMTPRequiringTLSRefusesAPlaintextServer(t *testing.T) {
-	f := newFakeSMTP(t)
-	err := f.sender(t, true).Send(ctx(t), "user@example.com", "Reset", "https://example.com/reset#token=secret")
-	require.ErrorIs(t, err, ErrNoTLS)
+// Both constructors refuse a server that offers no STARTTLS, before a single
+// header of the message is sent, unless the config allows plaintext.
+func TestSMTPRefusesAPlaintextServerUnlessAllowed(t *testing.T) {
+	for name, build := range map[string]func(t *testing.T, cfg *Config) Sender{
+		"New": func(t *testing.T, cfg *Config) Sender {
+			s, err := New(cfg, nil)
+			require.NoError(t, err)
+			return s
+		},
+		"NewSMTPSender": func(_ *testing.T, cfg *Config) Sender { return NewSMTPSender(cfg) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeSMTP(t)
+			host, port, err := net.SplitHostPort(f.addr)
+			require.NoError(t, err)
+			cfg := &Config{Backend: "smtp", SMTPHost: host, SMTPPort: port, From: "noreply@example.com"}
+			const link = "https://example.com/reset#token=secret"
 
-	commands, data := f.received()
-	assert.Empty(t, data, "nothing was sent")
-	for _, c := range commands {
-		assert.NotRegexp(t, `(?i)^(MAIL|RCPT|DATA)`, c)
+			err = build(t, cfg).Send(ctx(t), "user@example.com", "Reset", link)
+			require.ErrorIs(t, err, ErrNoTLS)
+			commands, data := f.received()
+			assert.Empty(t, data, "nothing was sent")
+			for _, c := range commands {
+				assert.NotRegexp(t, `(?i)^(MAIL|RCPT|DATA)`, c)
+			}
+
+			cfg.SMTPAllowPlaintext = true
+			require.NoError(t, build(t, cfg).Send(ctx(t), "user@example.com", "Reset", link))
+			_, data = f.received()
+			assert.Contains(t, data, link)
+		})
 	}
+}
+
+// With no setting at all, a server that offers STARTTLS is sent to, and the
+// message goes only over the encrypted connection.
+func TestSMTPSendsOverTLSByDefault(t *testing.T) {
+	f, roots := newTLSFakeSMTP(t)
+	s := f.sender(t, false)
+	s.tlsConfig = &tls.Config{ServerName: s.host, RootCAs: roots, MinVersion: tls.VersionTLS12}
+	require.NoError(t, s.Send(ctx(t), "user@example.com", "Reset", "the body"))
+
+	_, data := f.received()
+	assert.Contains(t, data, "the body")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	assert.Contains(t, f.secured, "RCPT TO:<user@example.com>")
+}
+
+// Allowing plaintext is for a server that offers no TLS: one that offers it
+// with a certificate nobody vouches for is still refused.
+func TestSMTPRefusesAnUntrustedCertificate(t *testing.T) {
+	f, _ := newTLSFakeSMTP(t)
+	for _, allowPlaintext := range []bool{false, true} {
+		err := f.sender(t, allowPlaintext).Send(ctx(t), "user@example.com", "Reset", "the body")
+		require.ErrorContains(t, err, "email: starttls")
+	}
+	_, data := f.received()
+	assert.Empty(t, data, "nothing was sent")
 }
 
 // A subject carries text a user chose (an inviter's name). A line break in
 // it must not start a header of its own.
 func TestSMTPSubjectCannotInjectHeaders(t *testing.T) {
 	f := newFakeSMTP(t)
-	require.NoError(t, f.sender(t, false).Send(ctx(t), "user@example.com",
+	require.NoError(t, f.sender(t, true).Send(ctx(t), "user@example.com",
 		"Mallory\r\nContent-Type: text/html\r\nX-Injected: yes invited you", "body"))
 
 	_, data := f.received()
@@ -158,7 +245,7 @@ func TestSMTPSubjectCannotInjectHeaders(t *testing.T) {
 
 func TestSMTPRefusesAnAddressWithALineBreak(t *testing.T) {
 	f := newFakeSMTP(t)
-	err := f.sender(t, false).Send(ctx(t), "user@example.com\r\nBcc: victim@example.com", "Hi", "body")
+	err := f.sender(t, true).Send(ctx(t), "user@example.com\r\nBcc: victim@example.com", "Hi", "body")
 	require.ErrorIs(t, err, ErrHeaderInjection)
 	commands, _ := f.received()
 	assert.Empty(t, commands, "refused before connecting")
@@ -194,7 +281,7 @@ func TestSMTPReportsAServerItCannotReach(t *testing.T) {
 	host, port, _ := net.SplitHostPort(ln.Addr().String())
 	require.NoError(t, ln.Close()) // nothing listens there now
 
-	err = NewSMTPSender(host, port, "", "", "noreply@example.com").Send(ctx(t), "user@example.com", "Hi", "body")
+	err = NewSMTPSender(&Config{SMTPHost: host, SMTPPort: port, From: "noreply@example.com"}).Send(ctx(t), "user@example.com", "Hi", "body")
 	require.ErrorContains(t, err, "email: dial")
 }
 
@@ -204,7 +291,7 @@ func TestSMTPHonoursTheContextDeadline(t *testing.T) {
 	c, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
-	err := NewSMTPSender(host, port, "", "", "noreply@example.com").Send(c, "user@example.com", "Hi", "body")
+	err := NewSMTPSender(&Config{SMTPHost: host, SMTPPort: port, From: "noreply@example.com"}).Send(c, "user@example.com", "Hi", "body")
 	require.Error(t, err)
 }
 
@@ -249,7 +336,7 @@ func TestSMTPCancellingTheContextEndsTheConversation(t *testing.T) {
 
 	result := make(chan error, 1)
 	go func() {
-		result <- NewSMTPSender(host, port, "", "", "noreply@example.com").Send(c, "user@example.com", "Hi", "body")
+		result <- NewSMTPSender(&Config{SMTPHost: host, SMTPPort: port, From: "noreply@example.com"}).Send(c, "user@example.com", "Hi", "body")
 	}()
 	// Guards against hanging forever, if Send fails before the server sees a
 	// command or ignores the cancellation; the test never waits on them when
