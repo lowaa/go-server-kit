@@ -1,12 +1,14 @@
-// Package server wraps *http.Server: explicit timeouts (never the zero
-// value, which leaves connections unbounded and exposed to slowloris-style
-// exhaustion) and a graceful Shutdown-based stop instead of a hard Close.
+// Package server wraps *http.Server: explicit timeouts (never unbounded by
+// omission, which would expose connections to slowloris-style exhaustion)
+// and a graceful Shutdown-based stop instead of a hard Close.
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -20,9 +22,39 @@ import (
 // connection still open is cut rather than finished.
 const DefaultShutdownTimeout = 15 * time.Second
 
+// NoLimit as one of Options' four connection timeouts is no timeout at all, for
+// a server whose answers are streams, or wait on slow work. Anyone who can
+// reach a server without a limit can hold its connections open.
+const NoLimit time.Duration = -1
+
+// Options configures New. A zero field is its default, never "no limit".
 type Options struct {
-	// ShutdownTimeout defaults to DefaultShutdownTimeout.
+	// ShutdownTimeout defaults to DefaultShutdownTimeout. It can't be NoLimit.
 	ShutdownTimeout time.Duration
+
+	// ReadHeaderTimeout is how long a request's headers may take to arrive:
+	// 5 seconds.
+	ReadHeaderTimeout time.Duration
+	// ReadTimeout is how long a whole request may take to arrive: 5 seconds.
+	ReadTimeout time.Duration
+	// WriteTimeout is how long a request may take to be answered, from the end
+	// of its headers: 10 seconds.
+	WriteTimeout time.Duration
+	// IdleTimeout is how long a connection is kept for its next request:
+	// 2 minutes.
+	IdleTimeout time.Duration
+
+	// MaxHeaderBytes is how large a request's headers may be:
+	// http.DefaultMaxHeaderBytes.
+	MaxHeaderBytes int
+	// ErrorLog gets what net/http itself has to say, such as a failed TLS
+	// handshake, at slog.LevelWarn: most of it is a client's doing. Nil is the
+	// log package's standard logger.
+	ErrorLog slog.Handler
+	// BaseContext is the context every request's comes from, as
+	// http.Server's. One that ends with Run's cuts the requests in flight as
+	// shutdown begins, rather than letting them finish.
+	BaseContext func(net.Listener) context.Context
 }
 
 type Server struct {
@@ -34,9 +66,13 @@ type Server struct {
 	onShutdowns []func()
 }
 
+// New is a server for handler on addr. Nil opts is every default.
 func New(addr string, handler http.Handler, opts *Options) *Server {
+	if opts == nil {
+		opts = &Options{}
+	}
 	timeout := DefaultShutdownTimeout
-	if opts != nil && opts.ShutdownTimeout > 0 {
+	if opts.ShutdownTimeout > 0 {
 		timeout = opts.ShutdownTimeout
 	}
 	draining, endStreams := context.WithCancel(context.Background())
@@ -44,10 +80,15 @@ func New(addr string, handler http.Handler, opts *Options) *Server {
 	s.httpServer = &http.Server{
 		Addr:              addr,
 		Handler:           s.endingStreamsOnShutdown(handler),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       5 * time.Second,
-		WriteTimeout:      10 * time.Second,
-		IdleTimeout:       120 * time.Second,
+		ReadHeaderTimeout: cmp.Or(opts.ReadHeaderTimeout, 5*time.Second),
+		ReadTimeout:       cmp.Or(opts.ReadTimeout, 5*time.Second),
+		WriteTimeout:      cmp.Or(opts.WriteTimeout, 10*time.Second),
+		IdleTimeout:       cmp.Or(opts.IdleTimeout, 120*time.Second),
+		MaxHeaderBytes:    opts.MaxHeaderBytes,
+		BaseContext:       opts.BaseContext,
+	}
+	if opts.ErrorLog != nil {
+		s.httpServer.ErrorLog = slog.NewLogLogger(opts.ErrorLog, slog.LevelWarn)
 	}
 	return s
 }
@@ -120,11 +161,10 @@ func (s *Server) shutdown() error {
 }
 
 // endingStreamsOnShutdown ends each event stream (a GET asking for
-// text/event-stream: MCP's standalone stream, the board's change stream) when
-// shutdown begins, by cancelling its request's context. Only those: an
-// ordinary request is left to finish, and an MCP tool call -- a POST, which
-// may also answer as a stream -- is answered on the request that carried
-// it, so cancelling that would lose the answer.
+// text/event-stream, as a browser's EventSource sends) when shutdown begins,
+// by cancelling its request's context. Only those: an ordinary request is left
+// to finish, and so is a POST that may answer as a stream, since its answer
+// comes on the request that carried it and cancelling that would lose it.
 func (s *Server) endingStreamsOnShutdown(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !isEventStream(r) {

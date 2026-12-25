@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect/v2/connecthttp"
 )
@@ -31,9 +32,13 @@ type Route struct {
 	// cuts the connection, so that what was sent isn't taken for the whole.
 	//
 	// How large a request may be is Serve's to bound, with
-	// http.MaxBytesReader, and how long it may take is the http.Server's, or
-	// Serve's with http.ResponseController.
+	// http.MaxBytesReader, and how long it may take is Transfer's.
 	Serve func(w http.ResponseWriter, r *http.Request) error
+	// Transfer is how long the request may take to arrive and be answered,
+	// from when its caller is admitted, in place of the http.Server's times,
+	// which are too short for a large file. Zero leaves the server's. It
+	// doesn't end the request's context.
+	Transfer time.Duration
 }
 
 // Route adds plain routes, which Mount serves beside the methods.
@@ -50,6 +55,8 @@ func (r *Route) check() error {
 		return fmt.Errorf("rpc: the route %q has nothing to serve it", r.Pattern)
 	case r.Linked && method != http.MethodGet:
 		return fmt.Errorf("rpc: the route %q can't be Linked: only a GET can", r.Pattern)
+	case r.Transfer < 0:
+		return fmt.Errorf("rpc: the route %q can't have a negative Transfer", r.Pattern)
 	}
 	return nil
 }
@@ -117,11 +124,33 @@ func (h *routeHandler) serve(ctx context.Context, call *Call, w http.ResponseWri
 			_ = r.MultipartForm.RemoveAll()
 		}
 	}()
+	// Not before: a caller who is refused is held to the server's times.
+	h.allowTransfer(w, r)
 	err = h.route.Serve(w, r)
 	if large := (*http.MaxBytesError)(nil); errors.As(err, &large) && !h.s.cfg.Errors.known(err) {
 		return Refuse(ErrTooLarge, "the request is larger than the limit of %d bytes", large.Limit)
 	}
 	return h.s.ended(admitted, err)
+}
+
+// allowTransfer gives the request its route's own time. One without a body has
+// no read deadline to move: net/http is by then reading ahead to notice its
+// caller leaving, and a deadline would end the request's context when it
+// passes.
+func (h *routeHandler) allowTransfer(w http.ResponseWriter, r *http.Request) {
+	if h.route.Transfer == 0 {
+		return
+	}
+	rc, ends := http.NewResponseController(w), deadline(h.route.Transfer)
+	err := rc.SetWriteDeadline(ends)
+	if r.Body != nil && r.Body != http.NoBody {
+		err = errors.Join(err, rc.SetReadDeadline(ends))
+	}
+	if err != nil {
+		h.s.noTransfer.Do(func() {
+			h.s.log.ErrorContext(r.Context(), "rpc: routes are held to the http.Server's times, not their Transfer: a middleware's http.ResponseWriter needs an Unwrap method", "procedure", h.route.Pattern, "err", err)
+		})
+	}
 }
 
 // routeBody says why a request couldn't be read, which would otherwise pass

@@ -485,12 +485,13 @@ func TestMount_RefusesAnIncompleteRoute(t *testing.T) {
 		route *rpc.Route
 		want  string
 	}{
-		"no method":      {&rpc.Route{Pattern: "/f", Rule: rpc.Public(), Serve: serve}, "needs a pattern with its method"},
-		"no path":        {&rpc.Route{Pattern: "GET", Rule: rpc.Public(), Serve: serve}, "needs a pattern with its method"},
-		"nothing":        {&rpc.Route{}, "needs a pattern with its method"},
-		"no rule":        {&rpc.Route{Pattern: "GET /f", Serve: serve}, "doesn't say who may use it"},
-		"no handler":     {&rpc.Route{Pattern: "GET /f", Rule: rpc.Public()}, "has nothing to serve it"},
-		"a linked write": {&rpc.Route{Pattern: "POST /f", Rule: rpc.Public(), Linked: true, Serve: serve}, "only a GET can"},
+		"no method":       {&rpc.Route{Pattern: "/f", Rule: rpc.Public(), Serve: serve}, "needs a pattern with its method"},
+		"no path":         {&rpc.Route{Pattern: "GET", Rule: rpc.Public(), Serve: serve}, "needs a pattern with its method"},
+		"nothing":         {&rpc.Route{}, "needs a pattern with its method"},
+		"no rule":         {&rpc.Route{Pattern: "GET /f", Serve: serve}, "doesn't say who may use it"},
+		"no handler":      {&rpc.Route{Pattern: "GET /f", Rule: rpc.Public()}, "has nothing to serve it"},
+		"a linked write":  {&rpc.Route{Pattern: "POST /f", Rule: rpc.Public(), Linked: true, Serve: serve}, "only a GET can"},
+		"a negative time": {&rpc.Route{Pattern: "GET /f", Rule: rpc.Public(), Transfer: -1, Serve: serve}, "can't have a negative Transfer"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv, err := rpc.NewServer(&rpc.Config{Access: usersOnly(), Authenticator: anyone{}})
@@ -512,4 +513,166 @@ func TestServer_ErrorsAreTheConfigsOrTheKits(t *testing.T) {
 	srv, err = rpc.NewServer(&rpc.Config{Access: usersOnly(), Authenticator: anyone{}})
 	require.NoError(t, err)
 	assert.NotNil(t, srv.Errors())
+}
+
+// serverTime is the http.Server's own limit in the tests of Transfer: long
+// enough to admit a caller within, however busy the machine.
+const serverTime = 5 * short
+
+// waitPastServerTime is a transfer that outlasts the server's own limit.
+func waitPastServerTime() { time.Sleep(2 * serverTime) }
+
+// overTransfers runs f with and without a Transfer, over both versions.
+func overTransfers(t *testing.T, f func(t *testing.T, http2 bool, transfer time.Duration)) {
+	overBothVersions(t, func(t *testing.T, http2 bool) {
+		for name, transfer := range map[string]time.Duration{"the server's time": 0, "its own time": time.Minute} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel() // each waits for the clock
+				f(t, http2, transfer)
+			})
+		}
+	})
+}
+
+func download(t *testing.T, app *notesapp.App, srv *httptest.Server) (string, error) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/f", nil)
+	require.NoError(t, err)
+	req.Header = bearerOf(app)
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(res.Body)
+	return string(body), err
+}
+
+func TestRoute_TransferIsHowLongADownloadMayTake(t *testing.T) {
+	overTransfers(t, func(t *testing.T, http2 bool, transfer time.Duration) {
+		app := notesapp.New(t, &notesapp.Service{}, logTo(&logs{}), &rpc.Route{Pattern: "GET /f", Rule: rpc.Authenticated(), Transfer: transfer,
+			Serve: func(w http.ResponseWriter, _ *http.Request) error {
+				if _, err := io.WriteString(w, "half and "); err != nil {
+					return err
+				}
+				if err := http.NewResponseController(w).Flush(); err != nil {
+					return err
+				}
+				waitPastServerTime()
+				_, err := io.WriteString(w, "half")
+				return err
+			}})
+		srv := app.ListenWith(t, http2, func(srv *http.Server) { srv.WriteTimeout = serverTime })
+
+		got, err := download(t, app, srv)
+
+		if transfer == 0 {
+			require.Error(t, err)
+			return
+		}
+		require.NoError(t, err)
+		assert.Equal(t, "half and half", got)
+	})
+}
+
+func TestRoute_TransferIsHowLongAnUploadMayTake(t *testing.T) {
+	overTransfers(t, func(t *testing.T, http2 bool, transfer time.Duration) {
+		app := notesapp.New(t, &notesapp.Service{}, logTo(&logs{}), &rpc.Route{Pattern: "POST /f", Rule: rpc.Authenticated(), Transfer: transfer,
+			Serve: func(w http.ResponseWriter, r *http.Request) error {
+				got, err := io.ReadAll(r.Body)
+				if err != nil {
+					return err
+				}
+				_, err = w.Write(got)
+				return err
+			}})
+		srv := app.ListenWith(t, http2, func(srv *http.Server) { srv.ReadTimeout = serverTime })
+		body, w := io.Pipe()
+		go func() {
+			_, _ = io.WriteString(w, "half and ")
+			waitPastServerTime()
+			_, _ = io.WriteString(w, "half")
+			_ = w.Close()
+		}()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/f", body)
+		require.NoError(t, err)
+		req.Header = bearerOf(app)
+
+		res, err := srv.Client().Do(req)
+
+		require.NoError(t, err)
+		defer func() { _ = res.Body.Close() }()
+		if transfer == 0 {
+			assert.Equal(t, "timeout", toldBy(t, res.StatusCode, res.Header, res.Body).detail.GetCode())
+			return
+		}
+		got, err := io.ReadAll(res.Body)
+		require.NoError(t, err)
+		assert.Equal(t, "half and half", string(got))
+	})
+}
+
+// deadlineWriter records the deadlines it is given.
+type deadlineWriter struct {
+	*httptest.ResponseRecorder
+	reads, writes []time.Time
+}
+
+func (w *deadlineWriter) SetReadDeadline(at time.Time) error {
+	w.reads = append(w.reads, at)
+	return nil
+}
+
+func (w *deadlineWriter) SetWriteDeadline(at time.Time) error {
+	w.writes = append(w.writes, at)
+	return nil
+}
+
+func TestRoute_TransferIsForAnAdmittedCaller(t *testing.T) {
+	serve := func(http.ResponseWriter, *http.Request) error { return nil }
+	app := notesapp.New(t, &notesapp.Service{}, nil,
+		&rpc.Route{Pattern: "GET /own", Rule: rpc.Authenticated(), Transfer: time.Hour, Serve: serve},
+		&rpc.Route{Pattern: "POST /own", Rule: rpc.Authenticated(), Transfer: time.Hour, Serve: serve},
+		&rpc.Route{Pattern: "POST /servers", Rule: rpc.Authenticated(), Serve: serve})
+	serveTo := func(method, path string, body io.Reader, header http.Header) *deadlineWriter {
+		r := httptest.NewRequest(method, path, body)
+		r.Header = header
+		w := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+		app.Handler.ServeHTTP(w, r)
+		return w
+	}
+
+	before := time.Now()
+	w := serveTo(http.MethodPost, "/own", strings.NewReader("a file"), bearerOf(app))
+	assert.Equal(t, http.StatusOK, w.Code)
+	for _, set := range [][]time.Time{w.reads, w.writes} {
+		require.Len(t, set, 1)
+		assert.False(t, set[0].Before(before.Add(time.Hour)))
+		assert.False(t, set[0].After(time.Now().Add(time.Hour)))
+	}
+
+	w = serveTo(http.MethodGet, "/own", nil, bearerOf(app))
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Len(t, w.writes, 1)
+	assert.Empty(t, w.reads, "with no body to read, a read deadline would only end the request's context")
+
+	w = serveTo(http.MethodPost, "/own", strings.NewReader("a file"), http.Header{})
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+	assert.Empty(t, append(w.reads, w.writes...), "a refused caller gets no more time")
+
+	w = serveTo(http.MethodPost, "/servers", strings.NewReader("a file"), bearerOf(app))
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Empty(t, append(w.reads, w.writes...), "the server's times are left alone")
+}
+
+func TestRoute_SaysOnceThatTransferCannotBeKept(t *testing.T) {
+	log := &logs{}
+	app := notesapp.New(t, &notesapp.Service{}, logTo(log), &rpc.Route{Pattern: "GET /f", Rule: rpc.Authenticated(), Transfer: time.Hour,
+		Serve: func(w http.ResponseWriter, _ *http.Request) error { _, err := io.WriteString(w, "served"); return err }})
+	for range 2 {
+		// A recorder has no deadlines to move.
+		assert.Equal(t, "served", send(app, http.MethodGet, "/f", bearerOf(app), nil).Body.String())
+	}
+	assert.Equal(t, 1, strings.Count(log.String(), "not their Transfer"), log.String())
+	assert.Contains(t, log.String(), `procedure="GET /f"`)
 }

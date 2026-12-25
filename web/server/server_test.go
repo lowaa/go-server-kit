@@ -2,8 +2,10 @@ package server_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -33,8 +35,7 @@ func serving(t *testing.T, srv *server.Server) (base string, stop context.Cancel
 }
 
 // stream is a handler that holds an event stream open until its request's
-// context ends, the way the MCP SDK's standalone stream and the board's change stream
-// do. It announces each stream once its headers are out.
+// context ends. It announces each stream once its headers are out.
 func stream(started chan<- struct{}) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -90,8 +91,8 @@ func TestShutdown_EndsEventStreams(t *testing.T) {
 	assert.NoError(t, <-done)
 }
 
-// Only a GET is a stream to end. A POST that answers as one is an MCP tool
-// call, answered on its own request: ending it would lose the answer.
+// Only a GET is a stream to end. A POST that may answer as one is
+// answered on its own request: ending it would lose the answer.
 func TestShutdown_LetsAToolCallFinish(t *testing.T) {
 	release := make(chan struct{})
 	started := make(chan struct{}, 1)
@@ -129,7 +130,7 @@ func TestShutdown_RunsItsHooksAsItBegins(t *testing.T) {
 		started <- struct{}{}
 		<-release
 	}), &server.Options{ShutdownTimeout: time.Minute})
-	// The hook is what ends the request, as the waiter ends a ticket_wait:
+	// The hook is what ends the request:
 	// the shutdown only finishes because the hook ran while it waited.
 	srv.OnShutdown(func() { close(release) })
 	base, stop, done := serving(t, srv)
@@ -255,4 +256,40 @@ func TestServe_WindsDownWhenTheListenerFails(t *testing.T) {
 		t.Fatal("the request in flight was never wound down")
 	}
 	assert.Error(t, <-done, "the listener's failure is reported")
+}
+
+// What net/http logs itself goes where the app's own lines do.
+func TestServe_LogsNetHTTPsOwnErrorsToTheHandler(t *testing.T) {
+	var log bytes.Buffer
+	srv := server.New("", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.WriteHeader(http.StatusOK) // net/http logs a second one
+	}), &server.Options{ErrorLog: slog.NewTextHandler(&log, nil)})
+	base, stop, done := serving(t, srv)
+
+	resp, err := http.Get(base)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	stop()
+	require.NoError(t, <-done)
+
+	assert.Contains(t, log.String(), "level=WARN")
+	assert.Contains(t, log.String(), "superfluous response.WriteHeader")
+}
+
+func TestServe_RequestsComeFromTheBaseContext(t *testing.T) {
+	type key struct{}
+	srv := server.New("", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		value, _ := r.Context().Value(key{}).(string)
+		_, _ = io.WriteString(w, value)
+	}), &server.Options{BaseContext: func(net.Listener) context.Context {
+		return context.WithValue(context.Background(), key{}, "the app's")
+	}})
+	base, stop, done := serving(t, srv)
+
+	req, err := http.NewRequest(http.MethodGet, base, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "the app's", fetch(req))
+	stop()
+	assert.NoError(t, <-done)
 }

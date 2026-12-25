@@ -78,7 +78,7 @@ m := memberFrom(ctx)
 
 An app with a second option can read it in either place, from `rpc.CallFrom(ctx).Method.Options()`. A stream is admitted again as it runs, but its handler keeps what the first admission found. `internal/notesapp/notebooks.go` is a whole one, and `notebooks_test.go` its tests.
 
-**Middleware** in front of it needs an `Unwrap` method on any `http.ResponseWriter` it wraps, or calls have no read or write limit. The server logs an error when that happens.
+**Middleware** in front of it needs an `Unwrap` method on any `http.ResponseWriter` it wraps, or calls have no read or write limit, and routes no `Transfer`. The server logs an error when that happens.
 
 ## Browsers
 
@@ -111,8 +111,8 @@ Uploads and downloads stay plain HTTP. A `Route` holds one to the same rules as 
 
 ```go
 srv.Route(
-	&rpc.Route{Pattern: "POST /files", Rule: rpc.Authenticated(), Serve: files.upload},
-	&rpc.Route{Pattern: "GET /files/{id}", Rule: rpc.Authenticated(), Linked: true, Serve: files.download},
+	&rpc.Route{Pattern: "POST /files", Rule: rpc.Authenticated(), Transfer: 10 * time.Minute, Serve: files.upload},
+	&rpc.Route{Pattern: "GET /files/{id}", Rule: rpc.Authenticated(), Linked: true, Transfer: 10 * time.Minute, Serve: files.download},
 ) // before Mount, which serves them and fails when one is incomplete
 
 func (f *files) download(w http.ResponseWriter, r *http.Request) error {
@@ -129,7 +129,8 @@ func (f *files) download(w http.ResponseWriter, r *http.Request) error {
 ```
 
 - **Errors** are JSON in the shape Connect gives a call's, with the code's HTTP status. `rpc.CallFrom` has the request id. One returned after the answer has begun cuts the connection, so half a file never passes for a whole one.
-- **Limits are the route's own**, as a file needs others than a message: `http.MaxBytesReader`, whose error is answered as `too_large`, and the `http.Server`'s times, which `http.ResponseController` moves.
+- **Size** is `Serve`'s to bound, with `http.MaxBytesReader`, whose error is answered as `too_large`.
+- **Time** is `Transfer`: how long an admitted request may take to arrive and be answered. Without it a route has the `http.Server`'s times, and `web/server`'s defaults (5 seconds to read, 10 to write) cut a large file short.
 - **The log** names the pattern, never the path. There is no span or metric.
 
 **`Linked`** is for a GET that a page links to or shows (`<a href>`, `<img src>`). A browser sends no `Origin` and no CSRF token with those, so an ordinary route refuses them. A `Linked` one goes by `Sec-Fetch-Site` instead:
