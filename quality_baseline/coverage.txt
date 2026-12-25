@@ -25,6 +25,7 @@
 ./db/pgerr 100.0
 ./db/tenancy 90.5
 ./deidentify 96.4
+./fsx 93.9
 ./llmclient 97.7
 ./llmclient/deidentifying 95.3
 ./llmusage 98.7

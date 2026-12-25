@@ -14,6 +14,7 @@ go get github.com/lowaa/go-server-kit
 | [`web/`](web/README.md) | HTTP basics: a server with explicit timeouts and graceful shutdown, logging, recovery and security-header middleware, and JSON response helpers. [`web/rpc`](web/rpc/README.md) is ConnectRPC servers and clients with access rules, limits, errors and streams decided once. |
 | [`sectest/`](sectest/README.md) | Security checks an app runs from its own tests, in-process: security headers and cookie attributes here, sessions and CSRF in `auth/authn/authntest`, tenant isolation in `db/dbtest`. Each names the guarantee that broke. |
 | [`clock/`](clock/README.md) | An injectable clock, with fakes, so time-dependent code is tested without waiting. |
+| [`fsx/`](fsx/README.md) | Replaces a file atomically, so a reader sees the old file or the new one, with an exact mode and nothing left behind on failure. |
 | [`logsafe/`](logsafe/README.md) | Writes errors to a log without what libraries quote in them (a refused value, a recipient, a token endpoint's answer), as a function and an `slog.Handler`. |
 | [`llmusage/`](llmusage/README.md) | LLM usage tracking: cost, requests, tokens and the kind of work, exported as the same Prometheus metrics in every app. |
 | [`deidentify/`](deidentify/README.md) | Replaces personal identifiers in text with typed tokens before it goes to a model, and puts them back in the model's JSON answer. |
