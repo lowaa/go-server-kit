@@ -177,7 +177,14 @@ func New(t testing.TB, svc *Service, change func(cfg *rpc.Config), routes ...*rp
 // Listen serves the app over HTTP/1.1, or HTTP/2 without TLS.
 func (a *App) Listen(t testing.TB, http2 bool) *httptest.Server {
 	t.Helper()
+	return a.ListenWith(t, http2, func(*http.Server) {})
+}
+
+// ListenWith is Listen on an http.Server that change has set up.
+func (a *App) ListenWith(t testing.TB, http2 bool, change func(srv *http.Server)) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewUnstartedServer(a.Handler)
+	change(srv.Config)
 	if http2 {
 		p := new(http.Protocols)
 		p.SetUnencryptedHTTP2(true)

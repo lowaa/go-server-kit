@@ -115,6 +115,7 @@ type Server struct {
 	stopping   context.Context
 	stop       context.CancelFunc
 	noDeadline sync.Once
+	noTransfer sync.Once
 	routes     []*Route
 }
 
