@@ -3,12 +3,12 @@
 
 ./auth/audit 100.0
 ./auth/audit/audittest 100.0
-./auth/auth 90.1
+./auth/auth 90.4
 ./auth/authn 98.9
-./auth/authn/authntest 90.8
+./auth/authn/authntest 90.9
 ./auth/clientip 96.0
 ./auth/email 89.7
-./auth/login 88.8
+./auth/login 89.3
 ./auth/login/logintest 93.3
 ./auth/ratelimit 98.7
 ./clock 97.5
@@ -59,4 +59,4 @@
 ./web/rpc/internal/notesapp 98.1
 ./web/rpc/rpctest 93.9
 ./web/server 100.0
-total 93.0
+total 93.1

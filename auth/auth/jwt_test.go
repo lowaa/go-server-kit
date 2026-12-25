@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -11,8 +13,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+var testSigningSecret = bytes.Repeat([]byte("s"), MinDerivedKeySecret)
+
 func testSigner() *Signer {
-	return NewSigner([]byte("test-secret"), time.Hour, 24*time.Hour)
+	return NewSigner(testSigningSecret, time.Hour, 24*time.Hour)
+}
+
+// An unset or short secret would be a signing key anyone can guess. The
+// lengths are spelled out, so lowering the minimum fails here too.
+func TestNewSigner_RefusesAShortSecret(t *testing.T) {
+	for name, secret := range map[string][]byte{
+		"nil":      nil,
+		"empty":    {},
+		"31 bytes": bytes.Repeat([]byte("s"), 31),
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.PanicsWithValue(t,
+				fmt.Sprintf("auth: a signing secret must be at least 32 bytes, got %d", len(secret)),
+				func() { NewSigner(secret, time.Hour, time.Hour) })
+		})
+	}
+	assert.NotPanics(t, func() { NewSigner(bytes.Repeat([]byte("s"), 32), time.Hour, time.Hour) }, "32 bytes")
 }
 
 func TestSigner_AccessTokenRoundTrip(t *testing.T) {
@@ -62,7 +83,7 @@ func TestSigner_AccessTokenRejectedAsRefresh(t *testing.T) {
 func TestSigner_ExpiredTokenRejected(t *testing.T) {
 	// A negative TTL issues a token whose exp is already in the past,
 	// avoiding a real sleep to observe expiry.
-	s := NewSigner([]byte("test-secret"), -time.Minute, -time.Minute)
+	s := NewSigner(testSigningSecret, -time.Minute, -time.Minute)
 	raw, err := s.IssueAccessToken(uuid.New(), uuid.New())
 	require.NoError(t, err)
 
@@ -91,8 +112,8 @@ func TestSigner_TamperedSignatureRejected(t *testing.T) {
 }
 
 func TestSigner_WrongSecretRejected(t *testing.T) {
-	issuer := NewSigner([]byte("secret-a"), time.Hour, 24*time.Hour)
-	verifier := NewSigner([]byte("secret-b"), time.Hour, 24*time.Hour)
+	issuer := NewSigner(bytes.Repeat([]byte("a"), MinDerivedKeySecret), time.Hour, 24*time.Hour)
+	verifier := NewSigner(bytes.Repeat([]byte("b"), MinDerivedKeySecret), time.Hour, 24*time.Hour)
 
 	raw, err := issuer.IssueAccessToken(uuid.New(), uuid.New())
 	require.NoError(t, err)
@@ -117,7 +138,7 @@ func TestSigner_OtherAlgorithmsRejected(t *testing.T) {
 		},
 	}
 
-	hs512, err := jwt.NewWithClaims(jwt.SigningMethodHS512, claims).SignedString([]byte("test-secret"))
+	hs512, err := jwt.NewWithClaims(jwt.SigningMethodHS512, claims).SignedString(testSigningSecret)
 	require.NoError(t, err)
 	_, err = s.ParseAccessToken(hs512)
 	assert.ErrorIs(t, err, ErrInvalidToken, "HS512 with the same secret")

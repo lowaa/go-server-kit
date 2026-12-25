@@ -66,7 +66,14 @@ type Signer struct {
 	now        func() time.Time
 }
 
+// NewSigner panics on a secret shorter than MinDerivedKeySecret: with an
+// unset or guessable one anybody could forge a session, and the
+// configuration is the program's own, so a bad one is a bug to find at
+// startup.
 func NewSigner(secret []byte, accessTTL, refreshTTL time.Duration) *Signer {
+	if len(secret) < MinDerivedKeySecret {
+		panic(fmt.Sprintf("auth: a signing secret must be at least %d bytes, got %d", MinDerivedKeySecret, len(secret)))
+	}
 	return &Signer{secret: secret, accessTTL: accessTTL, refreshTTL: refreshTTL, now: time.Now}
 }
 
