@@ -1,5 +1,5 @@
-github.com/lowaa/go-quality v0.4.0 h1:tLWGXNu5yghk8YGGsIfeZM7SsCXdv0J/MuUfMuZFK0E=
-github.com/lowaa/go-quality v0.4.0/go.mod h1:FHmAD4a1ZOEpInc7Qz0trBsKa3sBwkokeVwTgM7Zp2Q=
+github.com/lowaa/go-quality v0.4.1 h1:v7O6bPgg2Sa8/4oZIXzzcUN7mJYT5rkaRhQ0zMYGNXs=
+github.com/lowaa/go-quality v0.4.1/go.mod h1:buoe2YEZZMADlN5MIRB7E1VeDXReJEbGNfDW50FmJVM=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 go.yaml.in/yaml/v3 v3.0.5 h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw=
