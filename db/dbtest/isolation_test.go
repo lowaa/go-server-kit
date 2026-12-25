@@ -20,12 +20,25 @@ import (
 type isolationDB struct {
 	admin, app     engine.Engine
 	owner, another uuid.UUID
+	// made names the clone's tenant-scoped tables.
+	made []string
+}
+
+// check runs CheckTenantIsolation on tables, the clone's others exempt.
+func (db *isolationDB) check(tables ...*IsolationTable) *sectest.Report {
+	for _, name := range db.made {
+		if !slices.ContainsFunc(tables, func(l *IsolationTable) bool { return l.Name == name }) {
+			tables = append(tables, &IsolationTable{Name: name, Exempt: "another case's"})
+		}
+	}
+	return CheckTenantIsolation(db.app, db.owner, db.another, tables...)
 }
 
 func newIsolationDB(t *testing.T) *isolationDB {
 	t.Helper()
 	name := cloneTemplateDB(t)
-	db := &isolationDB{admin: connectToClone(t, name, ctr.ConnString), app: connectToClone(t, name, appConnStr)}
+	db := &isolationDB{admin: connectToClone(t, name, ctr.ConnString), app: connectToClone(t, name, appConnStr),
+		made: []string{"accounts", "account_items"}}
 	tenants := SeedTenants(t, db.app, 2)
 	db.owner, db.another = tenants[0], tenants[1]
 	return db
@@ -44,6 +57,7 @@ func (db *isolationDB) createTable(t *testing.T, name string, extra ...string) *
 		_, err := db.admin.ExecContext(ctx, s)
 		require.NoError(t, err, s)
 	}
+	db.made = append(db.made, name)
 	return &IsolationTable{Name: name, Insert: insertInto(name)}
 }
 
@@ -74,10 +88,60 @@ func TestTenantIsolationPassesTheKitsRLS(t *testing.T) {
 	}}
 	helper := db.createTable(t, "widgets", `SELECT go_db_apply_tenant_rls('widgets')`)
 
-	r := CheckTenantIsolation(db.app, db.owner, db.another, accounts, helper)
+	r := db.check(accounts, helper)
 	assert.Empty(t, failedNames(r))
-	assert.Len(t, r.Checks(), 2*6)
-	AssertTenantIsolation(t, db.app, db.owner, db.another, accounts)
+	assert.Len(t, r.Checks(), 2*6+1)
+	AssertTenantIsolation(t, db.app, db.owner, db.another, accounts, helper, itemsExempt())
+}
+
+func itemsExempt() *IsolationTable {
+	return &IsolationTable{Name: "account_items", Exempt: "needs a parent row"}
+}
+
+func TestTenantIsolationNamesATableLeftOut(t *testing.T) {
+	const guarantee = "every table in the schema is listed, global or exempt"
+	db := newIsolationDB(t)
+	listed := db.createTable(t, "listed", `SELECT go_db_apply_tenant_rls('listed')`)
+	// It has no row security at all, so nothing else here would notice it.
+	forgotten := db.createTable(t, "forgotten")
+	accounts := &IsolationTable{Name: "accounts", Exempt: "not this test's"}
+
+	r := CheckTenantIsolation(db.app, db.owner, db.another, listed, accounts, itemsExempt())
+	require.Equal(t, []string{guarantee}, failedNames(r))
+	assert.Equal(t, "not checked: forgotten", r.Failed()[0].Detail)
+
+	_, err := db.admin.ExecContext(context.Background(), `CREATE TABLE split (tenant_id uuid) PARTITION BY LIST (tenant_id)`)
+	require.NoError(t, err)
+	r = CheckTenantIsolation(db.app, db.owner, db.another, listed, accounts, itemsExempt())
+	require.Equal(t, []string{guarantee}, failedNames(r))
+	assert.Equal(t, "not checked: forgotten, split", r.Failed()[0].Detail, "a partitioned table is a table too")
+	_, err = db.admin.ExecContext(context.Background(), `DROP TABLE split`)
+	require.NoError(t, err)
+
+	exempt := &IsolationTable{Name: "forgotten", Exempt: "holds no tenant data"}
+	r = CheckTenantIsolation(db.app, db.owner, db.another, listed, accounts, itemsExempt(), exempt)
+	assert.Empty(t, failedNames(r))
+	assert.Len(t, r.Checks(), 6+1, "an exempt table is not checked")
+
+	_, err = db.admin.ExecContext(context.Background(), `SELECT go_db_apply_tenant_rls('forgotten')`)
+	require.NoError(t, err)
+	r = CheckTenantIsolation(db.app, db.owner, db.another, listed, accounts, itemsExempt(), forgotten)
+	assert.Empty(t, failedNames(r))
+	assert.Len(t, r.Checks(), 2*6+1)
+}
+
+func TestTenantIsolationFailsWhenItCannotTellWhatWasLeftOut(t *testing.T) {
+	db := newIsolationDB(t)
+	_, err := db.admin.ExecContext(context.Background(), `DROP SCHEMA public CASCADE`)
+	require.NoError(t, err)
+	r := CheckTenantIsolation(db.app, db.owner, db.another)
+	require.Len(t, r.Failed(), 1)
+	assert.Contains(t, r.Failed()[0].Detail, "the schema has no tables")
+
+	require.NoError(t, db.app.Close())
+	r = CheckTenantIsolation(db.app, db.owner, db.another)
+	require.Len(t, r.Failed(), 1)
+	assert.Contains(t, r.Failed()[0].Detail, "list the schema's tables")
 }
 
 func TestTenantIsolationNamesEachBrokenGuarantee(t *testing.T) {
@@ -131,7 +195,7 @@ func TestTenantIsolationNamesEachBrokenGuarantee(t *testing.T) {
 			for _, s := range tc.extra {
 				extra = append(extra, fmt.Sprintf(s, table))
 			}
-			r := CheckTenantIsolation(db.app, db.owner, db.another, db.createTable(t, table, extra...))
+			r := db.check(db.createTable(t, table, extra...))
 			var want []string
 			for _, b := range tc.broken {
 				want = append(want, "table "+table+": "+b)
@@ -143,10 +207,10 @@ func TestTenantIsolationNamesEachBrokenGuarantee(t *testing.T) {
 }
 
 func TestTenantIsolationRefusesAnOddName(t *testing.T) {
-	r := CheckTenantIsolation(nil, uuid.New(), uuid.New(), &IsolationTable{Name: "accounts; DROP TABLE accounts"},
+	r := newIsolationDB(t).check(&IsolationTable{Name: "accounts; DROP TABLE accounts"},
 		&IsolationTable{Name: "accounts", TenantColumn: "Tenant_ID"})
-	assert.Len(t, r.Failed(), 2)
-	assert.Len(t, r.Checks(), 2)
+	assert.Equal(t, []string{"table accounts: named", "table accounts; DROP TABLE accounts: named"}, failedNames(r))
+	assert.Len(t, r.Checks(), 2+1)
 }
 
 // actorTable is a table a restrictive policy also closes to any
@@ -166,12 +230,12 @@ func TestTenantIsolationSetupReachesEveryTransaction(t *testing.T) {
 	db := newIsolationDB(t)
 	table := db.actorTable(t, "acted", `SELECT go_db_apply_tenant_rls('acted')`)
 	assert.Equal(t, []string{"table acted: the owner commits a row"},
-		failedNames(CheckTenantIsolation(db.app, db.owner, db.another, table)), "without the setting even the owner is refused")
+		failedNames(db.check(table)), "without the setting even the owner is refused")
 
 	table.Setup = actAsPat
-	r := CheckTenantIsolation(db.app, db.owner, db.another, table)
+	r := db.check(table)
 	assert.Empty(t, failedNames(r))
-	assert.Len(t, r.Checks(), 6)
+	assert.Len(t, r.Checks(), 6+1)
 
 	// With no tenant policy, only the second setting is left to refuse
 	// anyone: each transaction that lacked it would pass its check.
@@ -184,7 +248,7 @@ func TestTenantIsolationSetupReachesEveryTransaction(t *testing.T) {
 		"table acted_open: another tenant cannot insert a row in its name",
 		"table acted_open: another tenant cannot read it",
 		"table acted_open: another tenant cannot update it",
-	}, failedNames(CheckTenantIsolation(db.app, db.owner, db.another, open)))
+	}, failedNames(db.check(open)))
 }
 
 func TestTenantIsolationReportsAFailedSetup(t *testing.T) {
@@ -195,7 +259,7 @@ func TestTenantIsolationReportsAFailedSetup(t *testing.T) {
 		calls++
 		return assert.AnError
 	}
-	r := CheckTenantIsolation(db.app, db.owner, db.another, table)
+	r := db.check(table)
 	assert.Equal(t, []string{"table unready: the owner commits a row"}, failedNames(r))
 	assert.Equal(t, 1, calls)
 
@@ -209,8 +273,8 @@ func TestTenantIsolationReportsAFailedSetup(t *testing.T) {
 		}
 		return nil
 	}
-	r = CheckTenantIsolation(db.app, db.owner, db.another, table)
+	r = db.check(table)
 	opens := "table unready: a tenant transaction opens"
 	assert.Equal(t, []string{opens, opens, opens, opens, opens, "table unready: a transaction opens"}, failedNames(r))
-	assert.Len(t, r.Checks(), 6)
+	assert.Len(t, r.Checks(), 6+1)
 }

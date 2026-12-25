@@ -7,15 +7,36 @@ import (
 	"strings"
 )
 
+const (
+	identPattern = `(?:"(?:[^"]|"")+"|[a-z_][\w$]*)`
+	// namePattern captures a table's name, schema included.
+	namePattern       = `(` + identPattern + `(?:\s*\.\s*` + identPattern + `)?)`
+	alterTablePattern = `(?i)\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?` + namePattern
+)
+
 var (
-	createTableRe  = regexp.MustCompile(`(?is)CREATE TABLE\s+(\w+)\s*\(`)
-	enableRLSRe    = regexp.MustCompile(`(?i)ALTER TABLE\s+(\w+)\s+ENABLE ROW LEVEL SECURITY`)
-	forceRLSRe     = regexp.MustCompile(`(?i)ALTER TABLE\s+(\w+)\s+FORCE ROW LEVEL SECURITY`)
-	createPolicyRe = regexp.MustCompile(`(?i)CREATE POLICY\s+\S+\s+ON\s+(\w+)`)
+	// createTableRe matches a CREATE TABLE anywhere in a statement, a DO
+	// block's included. What may follow the name is spelled out so that
+	// prose about creating a table (in a COMMENT ON, say) isn't one.
+	createTableRe = regexp.MustCompile(`(?i)\bCREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMP|TEMPORARY|UNLOGGED|FOREIGN)\s+)?TABLE\s+` +
+		`(?:IF\s+NOT\s+EXISTS\s+)?` + namePattern +
+		`\s*(\(|(?:PARTITION\s+OF|OF|AS|USING|WITH|WITHOUT|ON|TABLESPACE)\b)`)
+	// createsTableRe matches a statement that creates a table however it is
+	// written. Two words are as many as Postgres allows before TABLE; more
+	// would take in CREATE VIEW v AS TABLE t.
+	createsTableRe = regexp.MustCompile(`(?i)^\s*CREATE\s+(?:\w+\s+){0,2}TABLE\b`)
+	enableRLSRe    = regexp.MustCompile(alterTablePattern + `\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY`)
+	forceRLSRe     = regexp.MustCompile(alterTablePattern + `\s+FORCE\s+ROW\s+LEVEL\s+SECURITY`)
+	createPolicyRe = regexp.MustCompile(`(?i)\bCREATE\s+POLICY\s+` + identPattern + `\s+ON\s+` + namePattern)
 	// go_db_apply_tenant_rls keeps the library's former name on purpose: apps
 	// create it in their own migrations, already applied to their databases.
-	applyTenantRLSRe = regexp.MustCompile(`(?i)go_db_apply_tenant_rls\(\s*'(\w+)'\s*\)`)
+	applyTenantRLSRe = regexp.MustCompile(`(?i)go_db_apply_tenant_rls\(\s*'((?:[^']|'')+)'\s*\)`)
 	tenantIDColRe    = regexp.MustCompile(`(?i)^\s*tenant_id\b`)
+	identRe          = regexp.MustCompile(`(?i)` + identPattern)
+
+	// commentRe matches a comment, or a string or quoted name, which may
+	// hold what only looks like one.
+	commentRe = regexp.MustCompile(`(?is)\bE'(?:[^'\\]|\\.|'')*'|'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|/\*.*?\*/`)
 
 	// gooseUpSectionRe pulls out the "-- +goose Up" section of a migration
 	// file -- everything up to (not including) "-- +goose Down" or EOF --
@@ -39,6 +60,12 @@ var (
 //     ENABLE/FORCE/policy trio on its own, since that's the one-line form
 //     new migrations are expected to use instead of writing the three
 //     statements out by hand.
+//
+// A CREATE TABLE is read in any of its forms (UNLOGGED, TEMP, IF NOT EXISTS,
+// AS SELECT, a quoted or schema-qualified name). A statement that creates a
+// table whose name the lint can't read is an error, never skipped. Only
+// tables created by SQL built at run time (EXECUTE) or by SELECT INTO are
+// out of its sight; CheckLiveTenantInvariants sees those.
 //
 // Rule 3 is what actually catches the mistake of forgetting the tenancy
 // boilerplate on a new business table: Postgres RLS has no default-deny, so
@@ -64,7 +91,7 @@ func LintGlobalTenantInvariants(fsys fs.FS) []error {
 			errs = append(errs, fmt.Errorf("migrations: lint: read %s: %w", name, err))
 			continue
 		}
-		errs = append(errs, lintFile(name, upSection(string(content)))...)
+		errs = append(errs, lintFile(name, stripComments(upSection(string(content))))...)
 	}
 	return errs
 }
@@ -82,17 +109,60 @@ func upSection(content string) string {
 	return m[1]
 }
 
+// stripComments blanks out SQL comments: a commented-out CREATE TABLE makes
+// no table, and a commented-out ALTER TABLE secures none.
+func stripComments(content string) string {
+	return commentRe.ReplaceAllStringFunc(content, func(m string) string {
+		if strings.HasPrefix(m, "--") || strings.HasPrefix(m, "/*") {
+			return " "
+		}
+		return m
+	})
+}
+
+// tableName is a table as Postgres names it: unquoted identifiers fold to
+// lower case, and an empty schema is public.
+type tableName struct {
+	schema, name string
+}
+
+// parseTableName reads what namePattern captured.
+func parseTableName(ref string) tableName {
+	parts := identRe.FindAllString(ref, -1)
+	for i, part := range parts {
+		if strings.HasPrefix(part, `"`) {
+			parts[i] = strings.ReplaceAll(part[1:len(part)-1], `""`, `"`)
+		} else {
+			parts[i] = strings.ToLower(part)
+		}
+	}
+	t := tableName{name: parts[len(parts)-1]}
+	if len(parts) > 1 && parts[0] != "public" {
+		t.schema = parts[0]
+	}
+	return t
+}
+
+func (t tableName) String() string {
+	if t.schema == "" {
+		return t.name
+	}
+	return t.schema + "." + t.name
+}
+
+func (t tableName) global() bool { return strings.HasPrefix(t.name, "global_") }
+
 type rlsState struct {
-	enabled, forced, policied map[string]bool
+	enabled, forced, policied map[tableName]bool
 }
 
 // collectRLS gathers the tables a file applies row security to, whether
 // spelled out as statements or through the go_db_apply_tenant_rls helper.
 func collectRLS(content string) rlsState {
-	collect := func(re *regexp.Regexp) map[string]bool {
-		tables := map[string]bool{}
+	collect := func(re *regexp.Regexp) map[tableName]bool {
+		tables := map[tableName]bool{}
 		for _, m := range re.FindAllStringSubmatch(content, -1) {
-			tables[m[1]] = true
+			tables[parseTableName(m[1])] = true
 		}
 		return tables
 	}
@@ -101,7 +171,9 @@ func collectRLS(content string) rlsState {
 		forced:   collect(forceRLSRe),
 		policied: collect(createPolicyRe),
 	}
-	for table := range collect(applyTenantRLSRe) {
+	for _, m := range applyTenantRLSRe.FindAllStringSubmatch(content, -1) {
+		// The helper quotes its argument, so it is the name itself.
+		table := tableName{name: strings.ReplaceAll(m[1], "''", "'")}
 		st.enabled[table] = true
 		st.forced[table] = true
 		st.policied[table] = true
@@ -118,9 +190,9 @@ func hasTenantIDColumn(stmt string) bool {
 	return false
 }
 
-func lintTable(name, table string, hasTenantID bool, st rlsState) []error {
+func lintTable(name string, table tableName, hasTenantID bool, st rlsState) []error {
 	var errs []error
-	if strings.HasPrefix(table, "global_") {
+	if table.global() {
 		if hasTenantID {
 			errs = append(errs, fmt.Errorf("%s: global table %q has a tenant_id column", name, table))
 		}
@@ -146,7 +218,7 @@ func lintFile(name, content string) []error {
 	st := collectRLS(content)
 
 	for table := range st.enabled {
-		if strings.HasPrefix(table, "global_") {
+		if table.global() {
 			errs = append(errs, fmt.Errorf("%s: table %q is prefixed global_ but has ENABLE ROW LEVEL SECURITY applied", name, table))
 		}
 	}
@@ -154,9 +226,16 @@ func lintFile(name, content string) []error {
 	for _, stmt := range strings.Split(content, ";") {
 		m := createTableRe.FindStringSubmatch(stmt)
 		if m == nil {
+			if createsTableRe.MatchString(stmt) {
+				errs = append(errs, fmt.Errorf("%s: can't read the name of the table this creates: %.80q", name, strings.TrimSpace(stmt)))
+			}
 			continue
 		}
-		errs = append(errs, lintTable(name, m[1], hasTenantIDColumn(stmt), st)...)
+		table := parseTableName(m[1])
+		// A partition has its parent's columns and can't list them itself.
+		hasTenantID := hasTenantIDColumn(stmt) ||
+			(!table.global() && strings.HasPrefix(strings.ToUpper(m[2]), "PARTITION"))
+		errs = append(errs, lintTable(name, table, hasTenantID, st)...)
 	}
 	return errs
 }
