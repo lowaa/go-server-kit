@@ -150,6 +150,8 @@ type openRouterError struct {
 	Code json.RawMessage `json:"code"`
 }
 
+var errOpenRouterAnswerTooLong = errors.New("llmclient: openrouter's answer is over the size limit")
+
 // httpDoer is the subset of *http.Client this package calls, narrowed so
 // tests can substitute a mock instead of needing a live OpenRouter key.
 type httpDoer interface {
@@ -179,7 +181,7 @@ var (
 // trailing slash is dropped, so ".../v1/" and ".../v1" reach the same
 // endpoint rather than ".../v1//chat/completions".
 func NewOpenRouterCompleter(baseURL, apiKey, model string, opts ...Option) *OpenRouterCompleter {
-	return newOpenRouterCompleter(http.DefaultClient, strings.TrimRight(baseURL, "/"), apiKey, model, opts...)
+	return newOpenRouterCompleter(applyOptions(opts).httpClient, strings.TrimRight(baseURL, "/"), apiKey, model, opts...)
 }
 
 func newOpenRouterCompleter(client httpDoer, baseURL, apiKey, model string, opts ...Option) *OpenRouterCompleter {
@@ -343,9 +345,18 @@ func (c *OpenRouterCompleter) send(ctx context.Context, body *openRouterChatRequ
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	// One byte past the cap tells an answer at the cap from one over it.
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswerBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("llmclient: read openrouter response: %w", err)
+	}
+	if len(respBody) > maxAnswerBytes {
+		if resp.StatusCode == http.StatusOK {
+			return nil, errOpenRouterAnswerTooLong
+		}
+		// An error's status is what matters; the cut body then fails to
+		// parse and so carries no code.
+		respBody = respBody[:maxAnswerBytes]
 	}
 	var parsed openRouterChatResponse
 	parseErr := json.Unmarshal(respBody, &parsed)

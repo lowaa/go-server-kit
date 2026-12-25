@@ -211,3 +211,97 @@ func TestCostMicros(t *testing.T) {
 		assert.Equal(t, tc.want, costMicros(tc.in))
 	}
 }
+
+// answerOfSize is a successful OpenRouter answer of exactly n bytes,
+// padded with a member the completer doesn't read.
+func answerOfSize(t *testing.T, n int) string {
+	t.Helper()
+	head := `{"choices":[{"message":{"content":"{\"a\":\"x\"}"}}],"pad":"`
+	tail := `"}`
+	require.Greater(t, n, len(head)+len(tail))
+	return head + strings.Repeat("a", n-len(head)-len(tail)) + tail
+}
+
+func TestOpenRouterCompleterReadsAnAnswerAtTheCap(t *testing.T) {
+	body := answerOfSize(t, maxAnswerBytes)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, body)
+	}))
+	defer srv.Close()
+	raw, err := NewOpenRouterCompleter(srv.URL, "k", "m").Complete(context.Background(), testRequest())
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"a":"x"}`, string(raw))
+}
+
+// overCapServer answers with status and a body far over the cap, sent a
+// chunk at a time, and reports how much of it went out before the client
+// stopped reading.
+func overCapServer(t *testing.T, status int) (url string, sent <-chan int) {
+	t.Helper()
+	const chunk, total = 1 << 20, 8 * maxAnswerBytes
+	ch := make(chan int, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		piece := []byte(strings.Repeat("a", chunk))
+		n := 0
+		for n < total {
+			if _, err := w.Write(piece); err != nil {
+				break
+			}
+			n += chunk
+		}
+		ch <- n
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, ch
+}
+
+func TestOpenRouterCompleterRefusesAnAnswerOverTheCap(t *testing.T) {
+	url, sent := overCapServer(t, http.StatusOK)
+	_, err := NewOpenRouterCompleter(url, "k", "m").Complete(context.Background(), testRequest())
+	require.ErrorIs(t, err, errOpenRouterAnswerTooLong)
+	assert.Less(t, <-sent, 8*maxAnswerBytes, "the client stopped reading at the cap")
+}
+
+func TestOpenRouterCompleterReportsAnErrorStatusWhoseBodyIsOverTheCap(t *testing.T) {
+	url, sent := overCapServer(t, http.StatusBadGateway)
+	_, err := NewOpenRouterCompleter(url, "k", "m").Complete(context.Background(), testRequest())
+	var pe *ProviderError
+	require.ErrorAs(t, err, &pe)
+	assert.Equal(t, http.StatusBadGateway, pe.Status)
+	assert.Less(t, <-sent, 8*maxAnswerBytes, "the client stopped reading at the cap")
+}
+
+// recordingTransport answers every request itself, with body, and keeps
+// the URLs it was asked for: no request can reach it except through the
+// client it belongs to.
+type recordingTransport struct {
+	body string
+	urls []string
+}
+
+func (rt *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	rt.urls = append(rt.urls, req.URL.String())
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(rt.body)), Request: req}, nil
+}
+
+func TestWithHTTPClientIsUsedByEachCompleter(t *testing.T) {
+	t.Run("openrouter", func(t *testing.T) {
+		rt := &recordingTransport{body: `{"choices":[{"message":{"content":"{\"a\":\"x\"}"}}]}`}
+		c := NewOpenRouterCompleter("http://openrouter.invalid/v1", "k", "m", WithHTTPClient(&http.Client{Transport: rt}))
+		_, err := c.Complete(context.Background(), testRequest())
+		require.NoError(t, err)
+		assert.Equal(t, []string{"http://openrouter.invalid/v1/chat/completions"}, rt.urls)
+	})
+	t.Run("ollama", func(t *testing.T) {
+		rt := &recordingTransport{body: `{"response":"{\"a\":\"x\"}","done":true}`}
+		c, err := NewOllamaCompleter("http://ollama.invalid", "m", WithHTTPClient(&http.Client{Transport: rt}))
+		require.NoError(t, err)
+		_, err = c.Complete(context.Background(), testRequest())
+		require.NoError(t, err)
+		assert.Equal(t, []string{"http://ollama.invalid/api/generate"}, rt.urls)
+	})
+	t.Run("nil keeps the default client", func(t *testing.T) {
+		assert.Same(t, http.DefaultClient, applyOptions([]Option{WithHTTPClient(nil)}).httpClient)
+	})
+}

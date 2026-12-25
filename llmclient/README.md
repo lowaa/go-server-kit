@@ -31,6 +31,7 @@ than a change to every caller.
 | `WithLogHandler(h)` | Where a provider's error responses go, body and all (capped at 4 KiB), at warn level; discarded unless given |
 | `WithDataPolicy(p)`, `DataPolicy`, `StrictDataPolicy(providers...)` | Which of OpenRouter's providers every request may reach: zero data retention, no data collection, an allow-list (see below). The Ollama completer refuses it |
 | `WithMaxImageBytes(n)`, `DefaultMaxImageBytes` | The largest image a request may carry, in bytes before encoding; 10 MiB unless given |
+| `WithHTTPClient(c)` | The `*http.Client` both completers send through; `http.DefaultClient` unless given |
 | `WithoutThinking()` | Tells Ollama's model not to think before it answers (see Ollama below). The OpenRouter completer ignores it |
 | `ErrNoProviderForDataPolicy`, `DataPolicyError` | OpenRouter finding no provider that serves the model under the policy |
 
@@ -69,6 +70,11 @@ and logged instead, to the handler `WithLogHandler` gives, under the
 caller's context so a trace-aware handler joins it to the caller's log.
 Give it a handler whose records may hold request text: logs that rotate
 away, not a durable store.
+
+A call lasts as long as its context: neither completer sets a timeout, as
+a generation can take minutes, so pass a context with a deadline (or a
+client with a timeout, through `WithHTTPClient`). An answer over 8 MiB is
+refused as an error rather than held in memory, from either completer.
 
 ## Images
 

@@ -238,7 +238,7 @@ func TestOllamaWire_Responses(t *testing.T) {
 	})
 
 	t.Run("chunks longer than the limit together are an error", func(t *testing.T) {
-		chunk := `{"response":"` + strings.Repeat("a", maxOllamaAnswerBytes/2) + `","done":false}` + "\n"
+		chunk := `{"response":"` + strings.Repeat("a", maxAnswerBytes/2) + `","done":false}` + "\n"
 		c, _ := wireServer(t, http.StatusOK, chunk+chunk)
 		_, err := c.Complete(context.Background(), testRequest())
 		var pe *ProviderError
@@ -249,10 +249,10 @@ func TestOllamaWire_Responses(t *testing.T) {
 	t.Run("chunks exactly at the limit together are an answer", func(t *testing.T) {
 		line := func(open, end string) string {
 			head, tail := `{"response":"`+open, end+`","done":false}`
-			return head + strings.Repeat("a", maxOllamaAnswerBytes/2-len(head)-len(tail)) + tail
+			return head + strings.Repeat("a", maxAnswerBytes/2-len(head)-len(tail)) + tail
 		}
 		first, second := line(`\"`, ""), line("", `\"`)
-		require.Equal(t, maxOllamaAnswerBytes, len(first)+len(second))
+		require.Equal(t, maxAnswerBytes, len(first)+len(second))
 		c, _ := wireServer(t, http.StatusOK, first+"\n"+second+"\n")
 		raw, err := c.Complete(context.Background(), testRequest())
 		require.NoError(t, err)
@@ -260,7 +260,7 @@ func TestOllamaWire_Responses(t *testing.T) {
 	})
 
 	t.Run("a line longer than the limit is an error, not a short answer", func(t *testing.T) {
-		long := `{"response":"` + strings.Repeat("a", maxOllamaAnswerBytes) + `","done":true}`
+		long := `{"response":"` + strings.Repeat("a", maxAnswerBytes) + `","done":true}`
 		c, _ := wireServer(t, http.StatusOK, long)
 		_, err := c.Complete(context.Background(), testRequest())
 		var pe *ProviderError

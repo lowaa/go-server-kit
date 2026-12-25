@@ -3,7 +3,7 @@
 Small building blocks for Go HTTP services.
 
 - `httpx`: helpers so handlers write JSON responses and errors the same way, rather than duplicating encode and error-shape logic.
-- `middleware`: global interceptors (logging, panic recovery, security headers) applied to every route.
+- `middleware`: global interceptors (logging, panic recovery, security headers) applied to every route. `Logging` and `Recover` log the matched route template (`route="GET /things/{id}"`), not the path, and `Recover` logs a panic's type, stack id and source line, not its value: paths and panic values can carry request data. `WithPaths()` and `WithPanicValues()` ask for them where they can't.
 - `server`: a wrapper around `*http.Server` with explicit timeouts (never the zero value, which leaves connections unbounded) and a graceful, `Shutdown`-based stop.
 - [`rpc`](rpc/README.md): ConnectRPC servers and clients: who may call each method, forged requests, errors, limits, retries, streams and telemetry, the same access rules and errors for plain routes beside them, with checks for an app's tests in `rpc/rpctest`.
 
