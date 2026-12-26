@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"log/slog"
 	"mime"
 	"net"
 	"net/smtp"
@@ -39,18 +40,23 @@ type SMTPSender struct {
 	// tlsConfig is for tests, which talk to a server with its own
 	// certificate; nil means verify against the host name as usual.
 	tlsConfig *tls.Config
+	logger    *slog.Logger
 }
 
-// NewSMTPSender uses cfg's From and SMTP fields, and ignores its Backend.
+// NewSMTPSender uses cfg's From and SMTP fields, and ignores its Backend. It
+// logs to slog.Default(); New takes a logger.
 func NewSMTPSender(cfg *Config) *SMTPSender {
 	return &SMTPSender{
 		host: cfg.SMTPHost, port: cfg.SMTPPort, user: cfg.SMTPUser, pass: cfg.SMTPPass,
 		from: cfg.From, allowPlaintext: cfg.SMTPAllowPlaintext,
+		logger: slog.Default(),
 	}
 }
 
-// Send delivers one plain-text message. The connection honours ctx: a
-// server that stops answering costs the caller's deadline, not forever.
+// Send hands one plain-text message to the server. An error means the server
+// didn't confirm that it took the message; once it has, Send returns nil
+// however the connection then ends. The connection honours ctx: a server that
+// stops answering costs the caller's deadline, not forever.
 func (s *SMTPSender) Send(ctx context.Context, to, subject, body string) error {
 	if strings.ContainsAny(to, "\r\n") || strings.ContainsAny(s.from, "\r\n") {
 		return ErrHeaderInjection
@@ -113,7 +119,10 @@ func (s *SMTPSender) Send(ctx context.Context, to, subject, body string) error {
 		return &stageError{stage: "send via smtp", err: err}
 	}
 	if err := c.Quit(); err != nil {
-		return &stageError{stage: "quit", err: err}
+		// The server has the message: an error here would make a caller that
+		// retries send it twice.
+		s.logger.LogAttrs(ctx, slog.LevelInfo, "email sent, but the mail server did not end the session cleanly",
+			failure(&stageError{stage: "quit", err: err})...)
 	}
 	return nil
 }

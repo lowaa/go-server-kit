@@ -129,7 +129,7 @@ func TestOutbox_ARefusalIsLoggedByStageAndCodeAlone(t *testing.T) {
 	}{
 		"recipient": {"RCPT", "550 <someone@example.test>: unknown user", []string{`stage="rcpt to"`, "reply_code=550"}},
 		"data":      {"DATA", "554 no mail for someone@example.test", []string{"stage=data", "reply_code=554"}},
-		"quit":      {"QUIT", "421 goodbye someone@example.test", []string{"stage=quit", "reply_code=421"}},
+		"message":   {".", "554 no mail for someone@example.test", []string{`stage="send via smtp"`, "reply_code=554"}},
 		"malformed": {"RCPT", "what someone@example.test?", []string{`stage="rcpt to"`, "malformed reply"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -147,6 +147,20 @@ func TestOutbox_ARefusalIsLoggedByStageAndCodeAlone(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An outbox that logged a delivered message as failed would have someone
+// chase, or resend, mail that arrived.
+func TestOutbox_AnAcceptedMessageIsNotLoggedAsFailed(t *testing.T) {
+	f := newFakeSMTP(t, "QUIT", "")
+	var logs bytes.Buffer
+	o := NewOutbox(f.sender(t, true), &OutboxConfig{QueueSize: 1, SendTimeout: 5 * time.Second}, slog.NewTextHandler(&logs, nil))
+	o.Enqueue("someone@example.test", "Hello", "the body")
+	o.Close()
+
+	_, data := f.received()
+	assert.Contains(t, data, "the body")
+	assert.Empty(t, logs.String())
 }
 
 // An app's handler can only make an error safe if it is given the error.
