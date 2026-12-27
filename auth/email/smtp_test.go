@@ -2,9 +2,11 @@ package email
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"log/slog"
 	"net"
 	"net/http/httptest"
 	"slices"
@@ -25,7 +27,8 @@ type fakeSMTP struct {
 	mu       sync.Mutex
 	commands []string
 	data     string
-	// replies answer a verb in place of the usual reply.
+	// replies answer a verb, or "." for the end of the message, in place of
+	// the usual reply. An empty one hangs up instead.
 	replies map[string]string
 	// tls, when set, makes the server offer STARTTLS. secured is the
 	// commands that came after the upgrade.
@@ -96,6 +99,9 @@ func (f *fakeSMTP) serve(conn net.Conn) {
 		f.mu.Unlock()
 		verb := strings.ToUpper(strings.SplitN(cmd, " ", 2)[0])
 		if own, ok := f.replies[verb]; ok {
+			if own == "" {
+				return
+			}
 			reply(own)
 			continue
 		}
@@ -130,7 +136,15 @@ func (f *fakeSMTP) serve(conn net.Conn) {
 			f.mu.Lock()
 			f.data = b.String()
 			f.mu.Unlock()
-			reply("250 queued")
+			own, ok := f.replies["."]
+			switch {
+			case !ok:
+				reply("250 queued")
+			case own == "":
+				return
+			default:
+				reply(own)
+			}
 		case "QUIT":
 			reply("221 bye")
 			return
@@ -167,6 +181,51 @@ func TestSMTPSendsAMessage(t *testing.T) {
 	assert.Contains(t, data, "To: user@example.com\r\n")
 	assert.Contains(t, data, "Subject: Hello\r\n")
 	assert.Contains(t, data, "the body")
+}
+
+// Once the server has accepted the message it is sent, however the goodbye
+// goes: an error would have a caller that retries send it twice.
+func TestSMTPAcceptedMessageIsSentHoweverTheSessionEnds(t *testing.T) {
+	for name, tc := range map[string]struct {
+		quit string
+		logs string
+	}{
+		"the server hangs up":     {"", "quit: EOF"},
+		"the server refuses QUIT": {"421 user@example.com: closing", "reply_code=421"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeSMTP(t, "QUIT", tc.quit)
+			host, port, err := net.SplitHostPort(f.addr)
+			require.NoError(t, err)
+			var logs bytes.Buffer
+			s, err := New(&Config{Backend: "smtp", SMTPHost: host, SMTPPort: port, From: "noreply@example.com", SMTPAllowPlaintext: true},
+				slog.New(slog.NewTextHandler(&logs, nil)))
+			require.NoError(t, err)
+
+			require.NoError(t, s.Send(ctx(t), "user@example.com", "Hello", "the body"))
+			commands, data := f.received()
+			assert.Contains(t, data, "the body")
+			assert.Contains(t, commands, "QUIT")
+			assert.Contains(t, logs.String(), "level=INFO")
+			assert.Contains(t, logs.String(), "stage=quit")
+			assert.Contains(t, logs.String(), tc.logs)
+			assert.NotContains(t, logs.String(), "user@example.com", "the log has no recipient, nor the server's words")
+		})
+	}
+}
+
+// Until the server says that it has the message, it may not: that is a
+// failed send.
+func TestSMTPReportsAMessageTheServerDidNotAccept(t *testing.T) {
+	for name, reply := range map[string]string{"the server hangs up": "", "the server refuses it": "554 no"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeSMTP(t, ".", reply)
+			err := f.sender(t, true).Send(ctx(t), "user@example.com", "Hello", "the body")
+			require.ErrorContains(t, err, "email: send via smtp")
+			_, data := f.received()
+			assert.Contains(t, data, "the body")
+		})
+	}
 }
 
 // Both constructors refuse a server that offers no STARTTLS, before a single
