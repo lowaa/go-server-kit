@@ -368,7 +368,8 @@ func assertStripFails(t *testing.T, d Detector, text string) error {
 	out, err := s.Strip(context.Background(), text)
 	require.Error(t, err)
 	assert.Empty(t, out)
-	for _, v := range []string{"Wilhelmina", "Quokka", "Wombatvale", "0491"} {
+	// The error may name the server, whose random port can hold "0491".
+	for _, v := range []string{"Wilhelmina", "Quokka", "Wombatvale", "0491 570"} {
 		assert.NotContains(t, err.Error(), v, "errors never hold the text")
 	}
 	assert.Empty(t, s.Counts())
