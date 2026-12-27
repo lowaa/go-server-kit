@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   go:
-    uses: lowaa/go-quality/.github/workflows/reusable-go.yml@825105501447e71129d40d5591dac34181352ee5 # v0.4.1
+    uses: lowaa/go-quality/.github/workflows/reusable-go.yml@dbd5c386f9670cb9ca9a2bc1422e7b87b7bf3b80 # v0.5.0
     permissions:
       contents: read
       security-events: write
