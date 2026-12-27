@@ -2,6 +2,7 @@ package objectstore
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -21,6 +22,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -133,6 +135,71 @@ func TestRustFSUploadChecksum(t *testing.T) {
 	require.Equal(t, crc32Base64("abc"), aws.ToString(head.ChecksumCRC32))
 	require.NoError(t, b.Delete(ctx, "summed"))
 	t.Run("Conformance", func(t *testing.T) { conformance(t, &b.Store) })
+}
+
+// Cancelling closes the connection while the source still blocks, so the
+// service's answer can come with no failed read to explain it.
+func TestS3UploadCancelledWhileTheSourceBlocks(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client := &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+		_, err := io.ReadFull(r.Body, make([]byte, 2))
+		assert.NoError(t, err)
+		cancel()
+		return incompleteBody(r), nil
+	})}
+	b, err := newS3(&S3Config{Endpoint: "http://localhost", Bucket: "objects", AccessKey: "a", SecretKey: "b"}, client)
+	require.NoError(t, err)
+	err = b.PutIfAbsent(ctx, "key", strings.NewReader("abcd"), 4)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, "IncompleteBody", code(err), "the service's own error is kept")
+}
+
+func incompleteBody(r *http.Request) *http.Response {
+	return &http.Response{
+		StatusCode: http.StatusBadRequest, Header: http.Header{}, Request: r,
+		Body: io.NopCloser(strings.NewReader("<Error><Code>IncompleteBody</Code></Error>")),
+	}
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A real service can answer a body that stopped short before the client
+// reports why it stopped. Here it always does.
+func TestS3UploadReportsWhyTheBodyStoppedShort(t *testing.T) {
+	broken := errors.New("source broke")
+	for name, tc := range map[string]struct {
+		body func(cancel func()) io.Reader
+		want error
+	}{
+		"cancelled": {func(cancel func()) io.Reader {
+			return io.MultiReader(strings.NewReader("ab"), readerFunc(func([]byte) (int, error) {
+				cancel()
+				return 0, nil
+			}))
+		}, context.Canceled},
+		"too short": {func(func()) io.Reader { return strings.NewReader("ab") }, ErrSize},
+		"broken source": {func(func()) io.Reader {
+			return io.MultiReader(strings.NewReader("ab"), iotest.ErrReader(broken))
+		}, broken},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+				_, err := io.Copy(io.Discard, r.Body)
+				assert.ErrorIs(t, err, tc.want)
+				return incompleteBody(r), nil
+			})}
+			b, err := newS3(&S3Config{Endpoint: "http://localhost", Bucket: "objects", AccessKey: "a", SecretKey: "b"}, client)
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			err = b.PutIfAbsent(ctx, "key", tc.body(cancel), 4)
+			require.ErrorIs(t, err, tc.want)
+			require.Equal(t, "IncompleteBody", code(err), "the service's own error is kept")
+		})
+	}
 }
 
 func crc32Base64(s string) string {

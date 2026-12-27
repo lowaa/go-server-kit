@@ -4,9 +4,11 @@ package objectstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -114,7 +116,22 @@ func (v *scope) upload(ctx context.Context, key string, body io.Reader, size int
 			return err
 		}
 	}
-	return v.store.put(ctx, v.prefix+key, r, size, contentType, exclusive)
+	err := v.store.put(ctx, v.prefix+key, r, size, contentType, exclusive)
+	if err == nil {
+		return nil
+	}
+	// The service saw a short body, and its complaint about that can arrive
+	// before the reason the body was short.
+	cause := r.failure()
+	if cause == nil {
+		// Cancelling closes the connection even while the source blocks, so
+		// the reader may have nothing to report.
+		cause = ctx.Err()
+	}
+	if cause != nil && !errors.Is(err, cause) {
+		return fmt.Errorf("%w: %w", cause, err)
+	}
+	return err
 }
 
 func (v *scope) Get(ctx context.Context, key string) (io.ReadCloser, error) {
@@ -202,9 +219,31 @@ type uploadReader struct {
 	ctx  context.Context
 	body io.Reader
 	left int64
+
+	// An HTTP client can answer while it is still reading the body, so the
+	// upload may ask for failed during a Read.
+	mu     sync.Mutex
+	failed error
+}
+
+// failure is why the upload's bytes ended early, nil if they didn't.
+func (r *uploadReader) failure() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.failed
 }
 
 func (r *uploadReader) Read(p []byte) (int, error) {
+	n, err := r.read(p)
+	if err != nil && err != io.EOF {
+		r.mu.Lock()
+		r.failed = err
+		r.mu.Unlock()
+	}
+	return n, err
+}
+
+func (r *uploadReader) read(p []byte) (int, error) {
 	if err := r.ctx.Err(); err != nil {
 		return 0, err
 	}
