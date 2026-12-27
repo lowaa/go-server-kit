@@ -13,8 +13,9 @@ import (
 // state matches what the global_ naming convention says it should be:
 // global_-prefixed tables carry no RLS at all, and every other table has
 // ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY, and at least one
-// policy. The parent of a partitioned table is passed over; its partitions
-// are checked.
+// policy. A partitioned table and each of its partitions are separate tables
+// here: a query applies the row security of the table it names, so secured
+// partitions don't protect a query through their parent, nor the reverse.
 //
 // This complements LintGlobalTenantInvariants rather than replacing it: the
 // static lint proves a single migration file is internally consistent by
@@ -33,9 +34,6 @@ func CheckLiveTenantInvariants(ctx context.Context, q engine.Querier) []error {
 
 	var errs []error
 	for _, table := range tables {
-		if table.Partitioned {
-			continue
-		}
 		if table.Global() {
 			if table.Enabled || table.Forced || table.HasPolicy {
 				errs = append(errs, fmt.Errorf("global table %q has row-level security applied", table.Name))
