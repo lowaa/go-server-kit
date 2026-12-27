@@ -17,7 +17,6 @@ import (
 const tablesQuery = `
 SELECT
 	c.relname,
-	c.relkind = 'p',
 	c.relrowsecurity,
 	c.relforcerowsecurity,
 	EXISTS (
@@ -32,9 +31,7 @@ ORDER BY c.relname
 
 // Table is one table and its row-level security.
 type Table struct {
-	Name string
-	// Partitioned marks the parent of a partitioned table, not its partitions.
-	Partitioned                bool
+	Name                       string
 	Enabled, Forced, HasPolicy bool
 }
 
@@ -46,7 +43,7 @@ func Tables(ctx context.Context, q engine.Querier) ([]*Table, error) {
 	rows, err := q.QueryContext(ctx, tablesQuery)
 	tables, err := engine.CollectRows(rows, err, func(row engine.Row) (*Table, error) {
 		t := &Table{}
-		return t, row.Scan(&t.Name, &t.Partitioned, &t.Enabled, &t.Forced, &t.HasPolicy)
+		return t, row.Scan(&t.Name, &t.Enabled, &t.Forced, &t.HasPolicy)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list the schema's tables: %w", err)

@@ -334,7 +334,9 @@ version number worked out automatically, rather than creating one by hand.
   of `CREATE TABLE`, and reports one whose table name it can't read. An app
   also runs `CheckLiveTenantInvariants` on its migrated schema, which sees
   what a file-by-file lint can't: a later migration that drops a policy, or
-  a table made by SQL built at run time.
+  a table made by SQL built at run time. A partitioned table needs row
+  security on the parent and on each partition: a query applies only that of
+  the table it names.
 
 ### Responsibilities of the `migrations` package
 - Thin wrapper around golang-migrate exposing roughly:
